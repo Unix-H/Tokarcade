@@ -215,6 +215,11 @@ button { font: inherit; color: inherit; }
 .t-bb .row { transition: opacity 0.25s; }
 .card:hover .t-bb .pc { transform: translateY(44px); }
 .card:hover .t-bb .row { opacity: 0; transition-delay: 0.55s; }
+/* box slicer */
+.t-box .beam { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 0.55s cubic-bezier(0.3, 0, 0.6, 1); }
+.t-box .gone { opacity: 0; transition: opacity 0.3s 0.55s; }
+.card:hover .t-box .beam { stroke-dashoffset: 0; }
+.card:hover .t-box .gone { opacity: 1; }
 /* case simulator */
 .t-case .reel { transition: transform 1.6s cubic-bezier(0.1, 0.7, 0.1, 1); }
 .card:hover .t-case .reel { transform: translateX(156px); }

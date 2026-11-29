@@ -1,0 +1,656 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Box Slicer</title>
+<meta name="description" content="Slice the arena into boxes and trap the bouncing balls. Clear 85% to win the level.">
+<meta name="theme-color" content="#0d0f17">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' fill='%230d0f17'/%3E%3Cpath d='M2 12h20M12 2v10' stroke='%2322e6ff' stroke-width='2.5'/%3E%3Ccircle cx='17' cy='17' r='3.5' fill='%23ffc857'/%3E%3C/svg%3E">
+<style>
+/* ═════════════ Styles ═════════════ */
+:root {
+  --bg: #0d0f17; --panel: #141826; --line: #252b40; --dim: #8b93b3; --text: #eef1ff;
+  --cyan: #22e6ff; --magenta: #ff3ddb; --amber: #ffc857; --red: #ff4d6d; --green: #4dff9d;
+  --font: ui-rounded, "SF Pro Rounded", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); overflow: hidden; color-scheme: dark; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+
+.hud { display: flex; align-items: center; gap: clamp(10px, 2vw, 26px); flex-wrap: wrap; padding: 10px clamp(10px, 2.4vw, 28px); border-bottom: 1px solid var(--line); background: #0b0d14; }
+.hud .back { color: var(--dim); text-decoration: none; font-size: 14px; white-space: nowrap; }
+.hud .back:hover { color: var(--text); }
+.stat { display: flex; flex-direction: column; line-height: 1.1; min-width: 0; }
+.stat small { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
+.stat b { font-family: var(--mono); font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat b.bump { animation: bump .35s ease-out; }
+@keyframes bump { 40% { transform: scale(1.18); color: var(--cyan); } }
+.progress { flex: 1 1 180px; min-width: 140px; max-width: 360px; }
+.bar { position: relative; height: 10px; margin-top: 5px; border-radius: 5px; background: var(--panel); border: 1px solid var(--line); overflow: visible; }
+.bar i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 5px; background: linear-gradient(90deg, var(--cyan), var(--magenta)); box-shadow: 0 0 10px rgba(34, 230, 255, .5); transition: width .45s cubic-bezier(.2, .8, .2, 1); }
+.bar u { position: absolute; top: -4px; bottom: -4px; left: 85%; width: 2px; background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+.progress b.win { color: var(--green); }
+.lives { display: flex; gap: 3px; min-height: 20px; align-items: center; flex-wrap: wrap; max-width: 150px; }
+.lives svg { width: 17px; height: 17px; color: var(--magenta); filter: drop-shadow(0 0 4px rgba(255, 61, 219, .6)); }
+.lives svg.lost { color: #3a3f58; filter: none; animation: lose .5s ease-out; }
+@keyframes lose { 0% { transform: scale(1.6); color: #fff; } }
+.spacer { flex: 1; }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 8px 12px; font-size: 14px; display: inline-flex; align-items: center; gap: 8px; transition: border-color .2s, background .2s; }
+.btn:hover { border-color: var(--cyan); }
+.btn svg { width: 18px; height: 18px; }
+#orient svg { transition: transform .25s cubic-bezier(.2, 1.4, .4, 1); }
+#orient[data-o="v"] svg { transform: rotate(90deg); }
+
+main { position: relative; display: grid; place-items: center; height: calc(100% - var(--hud, 64px)); padding: 12px; }
+.stage { position: relative; width: min(100%, calc((100vh - var(--hud, 64px) - 24px) * 4 / 3)); aspect-ratio: 4 / 3; }
+canvas { display: block; width: 100%; height: 100%; border-radius: 6px; touch-action: none; cursor: crosshair; }
+canvas.no { cursor: not-allowed; }
+
+.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; text-align: center; background: rgba(9, 11, 18, .84); border-radius: 6px; animation: fade .3s ease-out; }
+@keyframes fade { from { opacity: 0; } }
+.overlay h1 { font-size: clamp(38px, 8vw, 76px); font-weight: 800; letter-spacing: -.02em; line-height: 1; background: linear-gradient(90deg, var(--cyan), var(--magenta)); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 18px rgba(34, 230, 255, .35)); }
+.overlay h2 { font-size: clamp(30px, 6vw, 54px); font-weight: 800; }
+.overlay p { color: var(--dim); font-size: clamp(14px, 2vw, 17px); line-height: 1.55; max-width: 46ch; }
+.overlay p b { color: var(--text); }
+.overlay .big { font-family: var(--mono); font-size: clamp(42px, 9vw, 84px); font-weight: 700; color: var(--amber); line-height: 1; text-shadow: 0 0 24px rgba(255, 200, 87, .45); }
+.badge { padding: 5px 12px; border-radius: 99px; background: var(--amber); color: #1a1200; font-weight: 800; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; animation: pulse 1s ease-in-out infinite alternate; }
+@keyframes pulse { to { transform: scale(1.08); } }
+.play { margin-top: 6px; padding: 14px 40px; border: 0; border-radius: 10px; font-size: 22px; font-weight: 800; letter-spacing: .08em; color: #061018; background: linear-gradient(90deg, var(--cyan), #7af3ff); box-shadow: 0 0 24px rgba(34, 230, 255, .45); transition: transform .1s, box-shadow .2s; }
+.play:hover { box-shadow: 0 0 34px rgba(34, 230, 255, .75); }
+.play:active { transform: scale(.97); }
+.rows { display: grid; grid-template-columns: auto auto; gap: 4px 22px; font-family: var(--mono); font-size: 16px; color: var(--dim); }
+.rows b { color: var(--text); text-align: right; }
+.rows .tot { color: var(--amber); }
+.overlay.clear h2 { color: var(--green); text-shadow: 0 0 22px rgba(77, 255, 157, .5); animation: slam .5s cubic-bezier(.2, 1.4, .4, 1) both; }
+@keyframes slam { from { transform: scale(2.4); opacity: 0; } }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+@media (max-width: 720px) {
+  .hud { gap: 8px 14px; padding: 8px 10px; }
+  .stat b { font-size: 16px; }
+  .progress { order: 9; flex-basis: 100%; max-width: none; }
+  .hud .back { font-size: 13px; }
+  .btn { padding: 7px 9px; }
+  .btn span { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+</style>
+</head>
+<body>
+<header class="hud" id="hud">
+  <a class="back" href="../index.html">← Tokarcade</a>
+  <div class="stat"><small>Level</small><b id="level">1</b></div>
+  <div class="stat progress"><small>Cleared <b id="pct">0%</b> <span style="color:var(--amber)">/ 85%</span></small><div class="bar" aria-hidden="true"><i id="bar"></i><u></u></div></div>
+  <div class="stat"><small>Lives</small><div class="lives" id="lives" aria-label="Lives"></div></div>
+  <div class="stat"><small>Score</small><b id="score">0</b></div>
+  <div class="stat"><small>Best</small><b id="best">0</b></div>
+  <div class="spacer"></div>
+  <button class="btn" id="orient" type="button" data-o="h" aria-label="Toggle slice direction"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18M6 8l-4 4 4 4M18 8l4 4-4 4"/></svg><span id="orient-t">Horizontal</span></button>
+  <button class="btn" id="mute" type="button" aria-label="Mute"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="mute-w" d="M17 9a4 4 0 0 1 0 6M19.5 6.5a8 8 0 0 1 0 11"/><path id="mute-x" d="M17 9l5 6M22 9l-5 6" hidden/></svg></button>
+</header>
+
+<main>
+  <div class="stage" id="stage">
+    <canvas id="cv" aria-label="Box Slicer arena"></canvas>
+
+    <section class="overlay" id="start">
+      <h1>BOX SLICER</h1>
+      <p><b>Click</b> to fire a two-way laser and slice the arena. A ball touching a beam before it locks costs a life.<br><b>Right-click</b>, <b>Space</b> or the arrow button switches between horizontal and vertical.</p>
+      <p>Boxes with no balls in them get sliced away. Clear <b>85%</b> to win the level.</p>
+      <button class="play" id="play" type="button">PLAY</button>
+    </section>
+
+    <section class="overlay clear" id="clear" hidden>
+      <h2 id="clear-t">LEVEL 1 CLEAR!</h2>
+      <div class="rows" id="clear-rows"></div>
+    </section>
+
+    <section class="overlay" id="over" hidden>
+      <h2>GAME OVER</h2>
+      <span class="badge" id="over-badge" hidden>New high score</span>
+      <div class="big" id="over-score">0</div>
+      <p id="over-note"></p>
+      <button class="play" id="again" type="button">PLAY AGAIN</button>
+    </section>
+  </div>
+</main>
+<div class="sr" id="live" role="status"></div>
+
+<script>
+(() => {
+"use strict";
+
+/* ═════════════ Constants ═════════════ */
+const W = 800, H = 600;                 // logical arena size
+const AREA = W * H;
+const WIN = 0.85;                       // share of the arena to clear
+const R = 9;                            // ball radius
+const BEAM_SPEED = 420;                 // px/s for each half of the laser
+const BEAM_HALF = 2;                    // half thickness of a laser, for hit tests
+const MAX_DT = 0.05;
+const BALL_COLORS = ["#ffffff", "#ffc857", "#ffe7a8", "#ffd27a"];
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rand = (a, b) => a + Math.random() * (b - a);
+const fmt = (n) => Math.round(n).toLocaleString("en-US");
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
+/* ═════════════ Storage ═════════════ */
+const read = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* play on without saving */ } };
+const K_BEST = "toka:boxslicer", K_MUTE = "toka:boxslicer:mute";
+
+/* ═════════════ Audio Engine ═════════════ */
+const Audio = (() => {
+  let ac = null, muted = read(K_MUTE) === true;
+  const ctx = () => {
+    if (muted) return null;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    ac = ac || new AC();
+    if (ac.state === "suspended") ac.resume();
+    return ac;
+  };
+  function tone(f, at, len, vol, type, slide) {
+    const a = ctx();
+    if (!a) return;
+    const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + at;
+    o.type = type; o.frequency.setValueAtTime(f, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + len);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    o.connect(g).connect(a.destination); o.start(t); o.stop(t + len + 0.02);
+  }
+  function noise(at, len, vol, freq) {
+    const a = ctx();
+    if (!a) return;
+    const buf = a.createBuffer(1, Math.ceil(a.sampleRate * len), a.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+    const s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain(), t = a.currentTime + at;
+    s.buffer = buf; f.type = "bandpass"; f.frequency.value = freq; g.gain.value = vol;
+    s.connect(f).connect(g).connect(a.destination); s.start(t);
+  }
+  return {
+    get muted() { return muted; },
+    toggle() { muted = !muted; write(K_MUTE, muted); if (!muted) tone(660, 0, 0.08, 0.08, "triangle"); },
+    zap: () => { tone(1400, 0, 0.18, 0.06, "sawtooth", 300); tone(700, 0, 0.18, 0.05, "square", 160); },
+    lock: () => { tone(2200, 0, 0.03, 0.08, "square"); tone(900, 0.015, 0.05, 0.06, "triangle"); },
+    clear: (share) => {
+      const base = 440 * Math.pow(2, clamp(share * 3, 0, 1.6));
+      [1, 1.25, 1.5, 2].forEach((m, i) => tone(base * m, i * 0.05, 0.35, 0.09, "triangle"));
+      noise(0, 0.25, 0.25, 3000);
+    },
+    buzz: () => { tone(160, 0, 0.35, 0.18, "sawtooth", 60); noise(0, 0.3, 0.4, 900); },
+    fanfare: () => [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => tone(f, i * 0.09, i === 6 ? 0.6 : 0.2, 0.1, "square")),
+    over: () => [392, 349, 311, 262].forEach((f, i) => tone(f, i * 0.18, 0.35, 0.1, "triangle")),
+  };
+})();
+
+/* ═════════════ Game State + Physics / Splitting Logic ═════════════
+ * The playfield is a list of active rectangles. Every slice runs edge to edge across
+ * exactly one of them, so a finished slice always splits one rectangle into two and the
+ * cleared share is exact arithmetic on rectangle areas. Balls are tied to the rectangle
+ * that contains them and simply bounce inside its bounds. */
+const Core = {
+  newLevel(level) {
+    const count = Math.min(level, 8);
+    const speed = (150 + 10 * (Math.min(level, 8) - 1)) * Math.pow(1.06, Math.max(0, level - 8));
+    const regions = [{ x: 0, y: 0, w: W, h: H, id: 1 }];
+    const balls = [];
+    for (let i = 0; i < count; i++) {
+      let x, y, tries = 0;
+      do { x = rand(R * 4, W - R * 4); y = rand(R * 4, H - R * 4); tries++; }
+      while (tries < 200 && balls.some((b) => Math.hypot(b.x - x, b.y - y) < R * 6));
+      const a = rand(20, 70) * Math.PI / 180, sx = Math.random() < 0.5 ? -1 : 1, sy = Math.random() < 0.5 ? -1 : 1;
+      balls.push({ x, y, vx: Math.cos(a) * speed * sx, vy: Math.sin(a) * speed * sy, region: regions[0], trail: [], color: BALL_COLORS[i % BALL_COLORS.length] });
+    }
+    return { level, regions, balls, beam: null, cleared: 0, nextId: 2, speed };
+  },
+  regionAt(s, x, y) { return s.regions.find((r) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h) || null; },
+  /** why a click at (x, y) cannot start a slice, or "" when it can */
+  blocked(s, x, y) {
+    if (s.beam) return "busy";
+    const r = Core.regionAt(s, x, y);
+    if (!r) return "cleared";
+    if (s.balls.some((b) => Math.hypot(b.x - x, b.y - y) < R + 2)) return "ball";
+    return "";
+  },
+  fire(s, x, y, orient) {
+    if (Core.blocked(s, x, y)) return null;
+    const r = Core.regionAt(s, x, y);
+    const lo = orient === "h" ? x - r.x : y - r.y, hi = orient === "h" ? r.x + r.w - x : r.y + r.h - y;
+    s.beam = { orient, x, y, region: r, halves: [{ dir: -1, len: 0, max: lo, done: lo <= 0 }, { dir: 1, len: 0, max: hi, done: hi <= 0 }] };
+    return s.beam;
+  },
+  /** span of one half as [from, to] along its axis */
+  span(beam, h) {
+    const c = beam.orient === "h" ? beam.x : beam.y;
+    return h.dir < 0 ? [c - h.len, c] : [c, c + h.len];
+  },
+  /** does a circle touch the laser segment of this half? */
+  touches(beam, h, bx, by) {
+    const [a, b] = Core.span(beam, h);
+    if (beam.orient === "h") { const cx = clamp(bx, a, b); return Math.hypot(bx - cx, by - beam.y) < R + BEAM_HALF; }
+    const cy = clamp(by, a, b); return Math.hypot(bx - beam.x, by - cy) < R + BEAM_HALF;
+  },
+  /** one physics step; returns events for the renderer and sound */
+  step(s, dt) {
+    const ev = [];
+    const fastest = Math.max(...s.balls.map((b) => Math.hypot(b.vx, b.vy)), BEAM_SPEED);
+    const n = Math.max(1, Math.ceil((fastest * dt) / (R * 0.4))); // small steps: nothing tunnels through a wall or beam
+    const h = dt / n;
+    for (let k = 0; k < n; k++) {
+      const beam = s.beam;
+      if (beam) {
+        for (const half of beam.halves) {
+          if (half.done) continue;
+          half.len = Math.min(half.max, half.len + BEAM_SPEED * h);
+          if (half.len >= half.max) { half.done = true; ev.push({ type: "lock", beam, half }); }
+        }
+      }
+      for (const b of s.balls) {
+        const px = b.x, py = b.y, r = b.region;
+        b.x += b.vx * h; b.y += b.vy * h;
+        if (b.x < r.x + R) { b.x = 2 * (r.x + R) - b.x; b.vx = Math.abs(b.vx); ev.push({ type: "bounce", b }); }
+        if (b.x > r.x + r.w - R) { b.x = 2 * (r.x + r.w - R) - b.x; b.vx = -Math.abs(b.vx); ev.push({ type: "bounce", b }); }
+        if (b.y < r.y + R) { b.y = 2 * (r.y + R) - b.y; b.vy = Math.abs(b.vy); ev.push({ type: "bounce", b }); }
+        if (b.y > r.y + r.h - R) { b.y = 2 * (r.y + r.h - R) - b.y; b.vy = -Math.abs(b.vy); ev.push({ type: "bounce", b }); }
+        if (!s.beam || s.beam.region !== r) continue;
+        const bm = s.beam;
+        for (const half of bm.halves) {
+          if (!Core.touches(bm, half, b.x, b.y)) continue;
+          if (!half.done) {
+            // a ball hit the beam before it locked: the slice shatters
+            ev.push({ type: "break", beam: bm, x: b.x, y: b.y });
+            s.beam = null;
+            break;
+          }
+          // a locked half is already a solid wall: bounce off it
+          if (bm.orient === "h") { b.vy = py < bm.y ? -Math.abs(b.vy) : Math.abs(b.vy); b.y = py < bm.y ? bm.y - R - BEAM_HALF : bm.y + R + BEAM_HALF; }
+          else { b.vx = px < bm.x ? -Math.abs(b.vx) : Math.abs(b.vx); b.x = px < bm.x ? bm.x - R - BEAM_HALF : bm.x + R + BEAM_HALF; }
+          ev.push({ type: "bounce", b });
+        }
+        if (!s.beam) break;
+      }
+      if (s.beam && s.beam.halves.every((x) => x.done)) ev.push(...Core.split(s));
+    }
+    return ev;
+  },
+  /** turn the finished beam into a wall, then slice away any half with no balls */
+  split(s) {
+    const bm = s.beam, r = bm.region, ev = [];
+    s.beam = null;
+    const parts = bm.orient === "h"
+      ? [{ x: r.x, y: r.y, w: r.w, h: bm.y - r.y }, { x: r.x, y: bm.y, w: r.w, h: r.y + r.h - bm.y }]
+      : [{ x: r.x, y: r.y, w: bm.x - r.x, h: r.h }, { x: bm.x, y: r.y, w: r.x + r.w - bm.x, h: r.h }];
+    s.regions.splice(s.regions.indexOf(r), 1);
+    ev.push({ type: "wall", beam: bm });
+    for (const p of parts) {
+      if (p.w <= 0 || p.h <= 0) continue;
+      p.id = s.nextId++;
+      const inside = s.balls.filter((b) => b.region === r && b.x >= p.x && b.x <= p.x + p.w && b.y >= p.y && b.y <= p.y + p.h);
+      if (inside.length) { s.regions.push(p); inside.forEach((b) => { b.region = p; }); }
+      else { s.cleared += p.w * p.h; ev.push({ type: "clear", rect: p, share: (p.w * p.h) / AREA }); }
+    }
+    // a ball sitting exactly on the line belongs to whichever side it was moving into
+    for (const b of s.balls) if (b.region === r) {
+      const p = s.regions.find((q) => b.x >= q.x && b.x <= q.x + q.w && b.y >= q.y && b.y <= q.y + q.h);
+      b.region = p || s.regions[0];
+    }
+    return ev;
+  },
+  share: (s) => s.cleared / AREA,
+};
+
+/* ═════════════ Game (state machine, score, lives) ═════════════ */
+const cv = $("cv"), g2 = cv.getContext("2d");
+let S = null;                          // the level in play (see Core)
+let mode = "start";                    // start | play | clear | over
+let score = 0, lives = 3, best = (read(K_BEST) || {}).v || 0, hadBest = best;
+let orient = "h", mouse = null, shake = null, flashes = [], parts = [], popups = [], fading = [], clearT = 0;
+
+function livesFor(level) { return level + 2; }
+function startGame() {
+  score = 0; hadBest = best = Math.max(best, (read(K_BEST) || {}).v || 0);
+  startLevel(1);
+}
+function startLevel(level) {
+  S = Core.newLevel(level);
+  lives = livesFor(level);
+  parts = []; popups = []; fading = []; flashes = []; shake = null;
+  mode = "play";
+  ["start", "over", "clear"].forEach((id) => { $(id).hidden = true; });
+  paintHud(true);
+  say(`Level ${level}. ${S.balls.length} ball${S.balls.length > 1 ? "s" : ""}, ${lives} lives.`);
+}
+function addScore(n) {
+  score += n;
+  if (score > best) { best = score; write(K_BEST, { v: best }); }
+  bump($("score"));
+}
+function loseLife(x, y) {
+  lives--;
+  Audio.buzz();
+  if (!calm.matches) shake = { t: performance.now(), dur: 380, amp: 10 };
+  burst(x, y, 40, ["#ff4d6d", "#ff3ddb", "#ffffff"], 340);
+  paintHud();
+  if (lives <= 0) setTimeout(gameOver, 650), (mode = "dying");
+}
+function levelClear() {
+  mode = "clear"; clearT = performance.now();
+  const over = Math.max(0, Core.share(S) - WIN) * 100;
+  const lifeBonus = lives * 250 * S.level, overBonus = Math.round(over * 100) * S.level;
+  addScore(lifeBonus + overBonus);
+  Audio.fanfare();
+  $("clear-t").textContent = `LEVEL ${S.level} CLEAR!`;
+  $("clear-rows").innerHTML = `<span>Lives left ×${lives}</span><b>+${fmt(lifeBonus)}</b><span>Over-clear ${over.toFixed(1)}%</span><b>+${fmt(overBonus)}</b><span class="tot">Score</span><b class="tot">${fmt(score)}</b>`;
+  $("clear").hidden = false;
+  confetti();
+  say(`Level ${S.level} clear. Bonus ${fmt(lifeBonus + overBonus)}.`);
+  setTimeout(() => { if (mode === "clear") startLevel(S.level + 1); }, 1500);
+}
+function gameOver() {
+  mode = "over";
+  Audio.over();
+  const fresh = score > hadBest && score > 0;
+  $("over-score").textContent = fmt(score);
+  $("over-badge").hidden = !fresh;
+  $("over-note").textContent = `You reached level ${S.level}.` + (fresh ? "" : ` High score ${fmt(best)}.`);
+  $("over").hidden = false;
+  $("again").focus({ preventScroll: true });
+  say(`Game over. Score ${fmt(score)}.`);
+}
+
+/* ═════════════ HUD ═════════════ */
+const HEART = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21s-8-5.2-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 5.8-8 11-8 11z"/></svg>';
+let lastLives = 0;
+function paintHud(fresh) {
+  $("level").textContent = S ? S.level : 1;
+  const p = S ? Core.share(S) * 100 : 0;
+  $("pct").textContent = p.toFixed(1) + "%";
+  $("pct").classList.toggle("win", p >= WIN * 100);
+  $("bar").style.width = Math.min(100, p) + "%";
+  $("score").textContent = fmt(score);
+  $("best").textContent = fmt(best);
+  const max = S ? livesFor(S.level) : 3, el = $("lives");
+  if (fresh || el.children.length !== max) { el.innerHTML = HEART.repeat(max); lastLives = max; }
+  [...el.children].forEach((h, i) => h.classList.toggle("lost", i >= lives));
+  el.setAttribute("aria-label", `${lives} of ${max} lives`);
+  lastLives = lives;
+}
+function bump(el) { el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
+function say(t) { $("live").textContent = t; }
+function paintOrient() {
+  $("orient").dataset.o = orient;
+  $("orient-t").textContent = orient === "h" ? "Horizontal" : "Vertical";
+}
+function paintMute() {
+  $("mute-w").toggleAttribute("hidden", Audio.muted);
+  $("mute-x").toggleAttribute("hidden", !Audio.muted);
+  $("mute").setAttribute("aria-label", Audio.muted ? "Unmute" : "Mute");
+  $("mute").setAttribute("aria-pressed", String(Audio.muted));
+}
+
+/* ═════════════ Effects ═════════════ */
+function burst(x, y, n, colors, speed, life) {
+  if (calm.matches) n = Math.ceil(n / 4);
+  for (let i = 0; i < n && parts.length < 1500; i++) {
+    const a = rand(0, Math.PI * 2), v = rand(0.25, 1) * speed;
+    parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0, age: 0, life: (life || 0.6) * rand(0.6, 1.2), s: rand(1.5, 3.5), c: colors[i % colors.length], kind: "spark" });
+  }
+}
+function shatterRect(rect) {
+  // the sliced-away box breaks into glowing shards that fall away
+  const step = clamp(Math.sqrt((rect.w * rect.h) / 120), 10, 40);
+  const n = calm.matches ? 0.25 : 1;
+  for (let x = rect.x; x < rect.x + rect.w; x += step) for (let y = rect.y; y < rect.y + rect.h; y += step) {
+    if (Math.random() > n || parts.length > 1500) continue;
+    const s = Math.min(step, rect.x + rect.w - x, rect.y + rect.h - y);
+    parts.push({ x: x + s / 2, y: y + s / 2, vx: rand(-90, 90), vy: rand(-160, 20), g: 520, age: 0, life: rand(0.7, 1.2), s: s * 0.9, rot: rand(0, 6), vr: rand(-6, 6), c: Math.random() < 0.5 ? "#22e6ff" : "#ff3ddb", kind: "shard" });
+  }
+}
+function popup(x, y, text, color, size) { popups.push({ x, y, text, color, size, t: performance.now() }); }
+function confetti() { for (let i = 0; i < (calm.matches ? 40 : 160); i++) parts.push({ x: rand(0, W), y: rand(-H * 0.6, -5), vx: rand(-40, 40), vy: rand(120, 300), g: 90, age: 0, life: rand(2, 3), s: rand(4, 8), rot: rand(0, 6), vr: rand(-8, 8), c: ["#22e6ff", "#ff3ddb", "#ffc857", "#4dff9d"][i % 4], kind: "confetti" }); }
+
+function handle(ev) {
+  for (const e of ev) {
+    if (e.type === "lock") {
+      const bm = e.beam, c = bm.orient === "h" ? [bm.x + e.half.dir * e.half.max, bm.y] : [bm.x, bm.y + e.half.dir * e.half.max];
+      Audio.lock();
+      burst(c[0], c[1], 16, ["#22e6ff", "#ffffff"], 220, 0.45);
+    } else if (e.type === "break") {
+      fading.push({ beam: e.beam, t: performance.now(), broken: true });
+      loseLife(e.x, e.y);
+      say(`Beam broken. ${lives} lives left.`);
+    } else if (e.type === "wall") {
+      fading.push({ beam: e.beam, t: performance.now() });
+    } else if (e.type === "clear") {
+      const r = e.rect, pct = e.share * 100, big = e.share > 0.25;
+      const pts = Math.round(pct * 10 * S.balls.length * (big ? 1.5 : 1));
+      addScore(pts);
+      flashes.push({ rect: r, t: performance.now() });
+      shatterRect(r);
+      Audio.clear(e.share);
+      popup(r.x + r.w / 2, r.y + r.h / 2, "+" + fmt(pts), "#ffc857", clamp(14 + pct * 0.9, 18, 46));
+      if (big) {
+        popup(r.x + r.w / 2, r.y + r.h / 2 + 40, "BIG SLICE!", "#ff3ddb", 34);
+        if (!calm.matches) shake = { t: performance.now(), dur: 320, amp: 7 };
+      }
+      say(`Sliced away ${pct.toFixed(1)}%. ${(Core.share(S) * 100).toFixed(1)}% cleared.`);
+    }
+  }
+  if (ev.some((e) => e.type === "clear" || e.type === "wall")) paintHud();
+  if (mode === "play" && Core.share(S) >= WIN - 1e-9) levelClear();
+}
+
+/* ═════════════ Input Handling ═════════════ */
+function toArena(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+}
+function toggle() {
+  orient = orient === "h" ? "v" : "h";
+  paintOrient();
+  Audio.lock();
+}
+cv.addEventListener("contextmenu", (e) => e.preventDefault());
+cv.addEventListener("pointermove", (e) => {
+  mouse = toArena(e);
+  cv.classList.toggle("no", mode === "play" && !!Core.blocked(S, mouse.x, mouse.y) && Core.blocked(S, mouse.x, mouse.y) !== "busy");
+});
+cv.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") mouse = null; });
+cv.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  if (mode !== "play") return;
+  if (e.button === 2) return toggle();
+  if (e.button !== 0) return;
+  mouse = toArena(e);
+  const why = Core.blocked(S, mouse.x, mouse.y);
+  if (why) {
+    if (why !== "busy") burst(mouse.x, mouse.y, 6, ["#ff4d6d"], 90, 0.3);
+    return;
+  }
+  Core.fire(S, mouse.x, mouse.y, orient);
+  Audio.zap();
+  burst(mouse.x, mouse.y, 14, ["#ff3ddb", "#22e6ff"], 160, 0.4);
+  // a beam that starts on a wall at both ends is already finished
+  handle(Core.step(S, 0));
+});
+addEventListener("keydown", (e) => {
+  if (e.key === " " || e.key === "Enter") {
+    if (mode === "start" || mode === "over") { e.preventDefault(); startGame(); return; }
+  }
+  if (e.key === " " && mode === "play") { e.preventDefault(); toggle(); }
+});
+$("orient").addEventListener("click", toggle);
+$("mute").addEventListener("click", () => { Audio.toggle(); paintMute(); });
+$("play").addEventListener("click", startGame);
+$("again").addEventListener("click", startGame);
+
+/* ═════════════ Renderer ═════════════ */
+let dpr = 1, hatch = null;
+function resize() {
+  document.documentElement.style.setProperty("--hud", $("hud").offsetHeight + "px");
+  const r = cv.getBoundingClientRect();
+  dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  const p = document.createElement("canvas"); p.width = p.height = 16;
+  const q = p.getContext("2d");
+  q.fillStyle = "#07080d"; q.fillRect(0, 0, 16, 16);
+  q.strokeStyle = "#151a29"; q.lineWidth = 2; q.beginPath(); q.moveTo(-4, 20); q.lineTo(20, -4); q.moveTo(-4, 4); q.lineTo(4, -4); q.moveTo(12, 20); q.lineTo(20, 12); q.stroke();
+  hatch = g2.createPattern(p, "repeat");
+}
+function glowLine(x1, y1, x2, y2, color, width, glow) {
+  g2.save();
+  g2.strokeStyle = color; g2.lineCap = "round";
+  g2.shadowColor = color; g2.shadowBlur = glow;
+  g2.lineWidth = width; g2.beginPath(); g2.moveTo(x1, y1); g2.lineTo(x2, y2); g2.stroke();
+  g2.shadowBlur = 0; g2.strokeStyle = "#ffffff"; g2.lineWidth = Math.max(1, width * 0.35); g2.stroke();
+  g2.restore();
+}
+function render(now, dt) {
+  const k = cv.width / W;
+  g2.setTransform(k, 0, 0, k, 0, 0);
+  g2.fillStyle = "#07080d"; g2.fillRect(0, 0, W, H);
+  if (shake) {
+    const t = (now - shake.t) / shake.dur;
+    if (t >= 1) shake = null; else { const a = shake.amp * (1 - t) * (1 - t); g2.translate(rand(-a, a), rand(-a, a)); }
+  }
+  // cleared area: dark hatching everywhere, active boxes drawn on top
+  g2.fillStyle = hatch; g2.fillRect(0, 0, W, H);
+  const regions = S ? S.regions : [{ x: 0, y: 0, w: W, h: H }];
+  for (const r of regions) {
+    g2.fillStyle = "#0d0f17"; g2.fillRect(r.x, r.y, r.w, r.h);
+    g2.save(); g2.beginPath(); g2.rect(r.x, r.y, r.w, r.h); g2.clip();
+    g2.strokeStyle = "rgba(90, 110, 180, 0.09)"; g2.lineWidth = 1; g2.beginPath();
+    for (let x = 40; x < W; x += 40) { g2.moveTo(x + 0.5, r.y); g2.lineTo(x + 0.5, r.y + r.h); }
+    for (let y = 40; y < H; y += 40) { g2.moveTo(r.x, y + 0.5); g2.lineTo(r.x + r.w, y + 0.5); }
+    g2.stroke(); g2.restore();
+  }
+  // sliced-away boxes flash white, then settle into the hatching
+  flashes = flashes.filter((f) => {
+    const t = (now - f.t) / 650;
+    if (t >= 1) return false;
+    g2.globalAlpha = (1 - t) * 0.8; g2.fillStyle = t < 0.15 ? "#ffffff" : "#22e6ff";
+    const inset = t * 6;
+    g2.fillRect(f.rect.x + inset, f.rect.y + inset, f.rect.w - inset * 2, f.rect.h - inset * 2);
+    g2.globalAlpha = 1;
+    return true;
+  });
+  // walls: the outline of every active box
+  g2.save(); g2.shadowColor = "#22e6ff"; g2.shadowBlur = 10; g2.strokeStyle = "#57eeff"; g2.lineWidth = 3;
+  for (const r of regions) g2.strokeRect(r.x + 1.5, r.y + 1.5, r.w - 3, r.h - 3);
+  g2.restore();
+  // finished walls and broken beams fade out of their glow
+  fading = fading.filter((f) => {
+    const t = (now - f.t) / (f.broken ? 500 : 420);
+    if (t >= 1) return false;
+    const bm = f.beam;
+    for (const h of bm.halves) {
+      const [a, b] = Core.span(bm, h);
+      const col = f.broken ? "#ff4d6d" : "#ffffff";
+      g2.globalAlpha = 1 - t;
+      if (bm.orient === "h") glowLine(a, bm.y, b, bm.y, col, 4 + (f.broken ? 0 : 6 * (1 - t)), 24);
+      else glowLine(bm.x, a, bm.x, b, col, 4 + (f.broken ? 0 : 6 * (1 - t)), 24);
+    }
+    g2.globalAlpha = 1;
+    return true;
+  });
+  // the live slice
+  if (S && S.beam) {
+    const bm = S.beam;
+    bm.halves.forEach((h, i) => {
+      const [a, b] = Core.span(bm, h), col = h.done ? "#22e6ff" : i ? "#ff3ddb" : "#22e6ff";
+      const pulse = h.done ? 0 : Math.sin(now / 40) * 1.5;
+      if (bm.orient === "h") glowLine(a, bm.y, b, bm.y, col, 4 + pulse, 18); else glowLine(bm.x, a, bm.x, b, col, 4 + pulse, 18);
+      if (!h.done) {
+        const tx = bm.orient === "h" ? (h.dir < 0 ? a : b) : bm.x, ty = bm.orient === "h" ? bm.y : h.dir < 0 ? a : b;
+        g2.save(); g2.globalCompositeOperation = "lighter";
+        const gr = g2.createRadialGradient(tx, ty, 0, tx, ty, 14); gr.addColorStop(0, "#fff"); gr.addColorStop(0.4, col); gr.addColorStop(1, "rgba(0,0,0,0)");
+        g2.fillStyle = gr; g2.fillRect(tx - 14, ty - 14, 28, 28); g2.restore();
+      }
+    });
+  }
+  // aim preview
+  if (mode === "play" && mouse && S) {
+    const why = Core.blocked(S, mouse.x, mouse.y), r = Core.regionAt(S, mouse.x, mouse.y);
+    const bad = why && why !== "busy", col = bad ? "#ff4d6d" : "rgba(238, 241, 255, 0.75)";
+    g2.save();
+    if (r && !bad) {
+      g2.setLineDash([6, 7]); g2.strokeStyle = orient === "h" ? "rgba(34,230,255,.45)" : "rgba(255,61,219,.45)"; g2.lineWidth = 1.5; g2.beginPath();
+      if (orient === "h") { g2.moveTo(r.x, mouse.y); g2.lineTo(r.x + r.w, mouse.y); } else { g2.moveTo(mouse.x, r.y); g2.lineTo(mouse.x, r.y + r.h); }
+      g2.stroke(); g2.setLineDash([]);
+    }
+    g2.strokeStyle = col; g2.lineWidth = 2; g2.beginPath();
+    g2.arc(mouse.x, mouse.y, 9, 0, Math.PI * 2);
+    if (bad) { g2.moveTo(mouse.x - 6, mouse.y - 6); g2.lineTo(mouse.x + 6, mouse.y + 6); }
+    else if (orient === "h") { g2.moveTo(mouse.x - 22, mouse.y); g2.lineTo(mouse.x - 13, mouse.y); g2.moveTo(mouse.x + 13, mouse.y); g2.lineTo(mouse.x + 22, mouse.y); g2.moveTo(mouse.x - 22, mouse.y); g2.lineTo(mouse.x - 17, mouse.y - 4); g2.moveTo(mouse.x - 22, mouse.y); g2.lineTo(mouse.x - 17, mouse.y + 4); g2.moveTo(mouse.x + 22, mouse.y); g2.lineTo(mouse.x + 17, mouse.y - 4); g2.moveTo(mouse.x + 22, mouse.y); g2.lineTo(mouse.x + 17, mouse.y + 4); }
+    else { g2.moveTo(mouse.x, mouse.y - 22); g2.lineTo(mouse.x, mouse.y - 13); g2.moveTo(mouse.x, mouse.y + 13); g2.lineTo(mouse.x, mouse.y + 22); g2.moveTo(mouse.x, mouse.y - 22); g2.lineTo(mouse.x - 4, mouse.y - 17); g2.moveTo(mouse.x, mouse.y - 22); g2.lineTo(mouse.x + 4, mouse.y - 17); g2.moveTo(mouse.x, mouse.y + 22); g2.lineTo(mouse.x - 4, mouse.y + 17); g2.moveTo(mouse.x, mouse.y + 22); g2.lineTo(mouse.x + 4, mouse.y + 17); }
+    g2.stroke(); g2.restore();
+  }
+  // balls with short trails
+  if (S) for (const b of S.balls) {
+    b.trail.push(b.x, b.y);
+    if (b.trail.length > 16) b.trail.splice(0, 2);
+    g2.save(); g2.globalCompositeOperation = "lighter";
+    for (let i = 0; i < b.trail.length; i += 2) {
+      const t = i / b.trail.length;
+      g2.globalAlpha = t * 0.35; g2.fillStyle = "#ffc857";
+      g2.beginPath(); g2.arc(b.trail[i], b.trail[i + 1], R * (0.35 + t * 0.6), 0, Math.PI * 2); g2.fill();
+    }
+    g2.globalAlpha = 1;
+    const gr = g2.createRadialGradient(b.x, b.y, 0, b.x, b.y, R * 2.6);
+    gr.addColorStop(0, "rgba(255,200,87,0.55)"); gr.addColorStop(1, "rgba(255,200,87,0)");
+    g2.fillStyle = gr; g2.fillRect(b.x - R * 2.6, b.y - R * 2.6, R * 5.2, R * 5.2);
+    g2.restore();
+    const core = g2.createRadialGradient(b.x - 3, b.y - 3, 1, b.x, b.y, R);
+    core.addColorStop(0, "#ffffff"); core.addColorStop(0.55, b.color); core.addColorStop(1, "#ff9d2e");
+    g2.fillStyle = core; g2.beginPath(); g2.arc(b.x, b.y, R, 0, Math.PI * 2); g2.fill();
+  }
+  // particles
+  parts = parts.filter((p) => (p.age += dt) < p.life);
+  g2.save(); g2.globalCompositeOperation = "lighter";
+  for (const p of parts) {
+    p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    const a = 1 - p.age / p.life;
+    g2.globalAlpha = Math.min(1, a * 1.5); g2.fillStyle = p.c;
+    if (p.kind === "spark") { g2.beginPath(); g2.arc(p.x, p.y, p.s * a + 0.5, 0, Math.PI * 2); g2.fill(); }
+    else { p.rot += p.vr * dt; g2.save(); g2.translate(p.x, p.y); g2.rotate(p.rot); const s = p.kind === "shard" ? p.s * (0.4 + a * 0.6) : p.s; g2.fillRect(-s / 2, -s / 2, s, p.kind === "confetti" ? s / 2 : s); g2.restore(); }
+  }
+  g2.restore(); g2.globalAlpha = 1;
+  // score popups
+  popups = popups.filter((p) => {
+    const t = (now - p.t) / 1100;
+    if (t >= 1) return false;
+    const s = t < 0.15 ? 0.5 + (t / 0.15) * 0.7 : t < 0.3 ? 1.2 - ((t - 0.15) / 0.15) * 0.2 : 1;
+    g2.save(); g2.globalAlpha = t > 0.7 ? (1 - t) / 0.3 : 1;
+    g2.font = `800 ${p.size * s}px ${getComputedStyle(document.body).fontFamily}`; g2.textAlign = "center"; g2.textBaseline = "middle";
+    const y = clamp(p.y - t * 40, 24, H - 24), x = clamp(p.x, 70, W - 70);
+    g2.lineWidth = 6; g2.strokeStyle = "rgba(7,8,13,.9)"; g2.strokeText(p.text, x, y);
+    g2.shadowColor = p.color; g2.shadowBlur = 14; g2.fillStyle = p.color; g2.fillText(p.text, x, y);
+    g2.restore();
+    return true;
+  });
+}
+
+/* ═════════════ Main Loop ═════════════ */
+let last = 0;
+function frame(now) {
+  const dt = last ? Math.min((now - last) / 1000, MAX_DT) : 0;
+  last = now;
+  if (mode === "play" || mode === "dying") handle(Core.step(S, dt));
+  render(now, dt);
+  requestAnimationFrame(frame);
+}
+addEventListener("resize", resize);
+paintOrient(); paintMute(); paintHud(true);
+resize();
+requestAnimationFrame(frame);
+if (location.hash === "#debug") window.__bs = { Core, get S() { return S; }, set S(v) { S = v; }, get mode() { return mode; }, get lives() { return lives; }, get score() { return score; }, startGame, handle, W, H, R };
+})();
+</script>
+</body>
+</html>

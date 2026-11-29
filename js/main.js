@@ -8,6 +8,7 @@
     reaction: (v) => v + " ms",
     breakout: (v) => v + " pts",
     blockbuster: (v) => v + " pts",
+    boxslicer: (v) => v + " pts",
   };
   document.querySelectorAll("[data-best]").forEach((el) => {
     const k = el.dataset.best;
