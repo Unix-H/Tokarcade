@@ -201,7 +201,9 @@ td sup { color: var(--dim); font-size: 11px; margin-left: 2px; }
 
 .toast { position: fixed; z-index: 60; left: 50%; bottom: 26px; transform: translate(-50%, 30px); padding: 12px 20px; border-radius: 6px; background: #fff; color: #000; font-weight: 600; opacity: 0; visibility: hidden; pointer-events: none; max-width: calc(100vw - 32px); transition: opacity .25s, transform .35s var(--ease), visibility .25s; }
 .toast.on { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
-.foot { display: flex; flex-wrap: wrap; gap: 6px 24px; justify-content: space-between; padding: 20px var(--pad); border-top: 1px solid var(--line); font-size: 13px; color: var(--dim); }
+.foot { display: grid; gap: 8px; line-height: 1.5; padding: 20px var(--pad); border-top: 1px solid var(--line); font-size: 13px; color: var(--dim); }
+.foot p { max-width: 900px; }
+.foot .legal b { color: var(--text); font-weight: 600; }
 
 @media (max-width: 900px) {
   .stats { grid-template-columns: repeat(3, 1fr); } .stats div:nth-child(4) { border-left: 0; } .stats div:nth-child(n+4) { border-top: 1px solid var(--line); }

@@ -110,7 +110,7 @@
 
   /* ───────── game ───────── */
   let G = create(), best = storedBest(), hadBest = best, beaten = false;
-  let drag = null, ghost = null, returning = [], fx = [], parts = [], queue = [], pops = new Map(), trayIn = [0, 0, 0], shake = null, deadAt = 0, locked = false;
+  let drag = null, ghost = null, returning = [], fx = [], parts = [], queue = [], pops = new Map(), trayIn = [0, 0, 0], shake = null, punch = null, deadAt = 0, locked = false;
   let shown = 0, scoreRaf = 0;
 
   function paintScore(jump) {
@@ -131,7 +131,9 @@
       if (!beaten && hadBest > 0) { beaten = true; const b = $("best-wrap"); b.classList.remove("new"); void b.offsetWidth; b.classList.add("new"); }
     }
     $("best").textContent = fmt(best);
-    $("combo").textContent = G.combo ? "Combo " + G.combo : "";
+    const combo = G.combo ? "Combo " + G.combo : "", ce = $("combo");
+    if (combo !== ce.textContent && G.combo > 1) { ce.classList.remove("hit"); void ce.offsetWidth; ce.classList.add("hit"); }
+    ce.textContent = combo;
     // one block left in the set and nothing cleared yet: the combo is about to break
     $("combo").classList.toggle("risk", G.combo > 0 && !G.setCleared && G.tray.filter(Boolean).length === 1);
   }
@@ -228,6 +230,9 @@
     const now = performance.now();
     res.shape.cells.forEach(([y, x]) => pops.set((r + y) * N + c + x, now));
     sfx.thud();
+    if (!calm.matches) punch = { t: now, dur: 160, amp: 0.008 };
+    { const u = L.cell, cx = L.gx + (c + res.shape.w / 2) * u, cy = L.gy + (r + res.shape.h / 2) * u, rad = Math.max(res.shape.w, res.shape.h) * u * 0.6, hex = HEX[res.piece.color];
+      fx.push({ t: now, dur: 320, draw: (k) => lit(() => { ctx.globalAlpha = (1 - k) * 0.7; ctx.strokeStyle = hex; ctx.lineWidth = u * 0.18 * (1 - k) + 1; ctx.beginPath(); ctx.arc(cx, cy, rad + out3(k) * u * 1.4, 0, Math.PI * 2); ctx.stroke(); }) }); }
     const mid = [L.gx + (c + res.shape.w / 2) * L.cell, L.gy + (r + res.shape.h / 2) * L.cell];
     dust(res);
     if (res.lines) celebrate(res, mid);
@@ -242,93 +247,110 @@
   const few = (n) => (calm.matches ? Math.ceil(n * 0.2) : n);
   const cellPos = (i) => [L.gx + ((i % N) + 0.5) * L.cell, L.gy + (Math.floor(i / N) + 0.5) * L.cell];
   function spark(x, y, color, speed, size, life, grav) {
-    if (parts.length > 1600) return;
+    if (parts.length > 2400) return;
     const a = rand(0, Math.PI * 2), v = speed * rand(0.35, 1);
     parts.push({ kind: "spark", x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: grav, s: size * rand(0.6, 1.2), life: life * rand(0.6, 1), age: 0, color, drag: 2.2 });
   }
   function dust(res) {
     const u = L.cell;
-    res.shape.cells.forEach(([y, x]) => { for (let i = 0; i < few(2); i++) spark(L.gx + (res.c + x + rand(0, 1)) * u, L.gy + (res.r + y + rand(0, 1)) * u, res.piece.color, u * 2.2, u * 0.16, 0.35, 0); });
+    res.shape.cells.forEach(([y, x]) => { for (let i = 0; i < few(3); i++) spark(L.gx + (res.c + x + rand(0, 1)) * u, L.gy + (res.r + y + rand(0, 1)) * u, res.piece.color, u * 2.2, u * 0.16, 0.35, 0); });
   }
   function firework(x, y, color, n, power) {
     for (let i = 0; i < few(n); i++) {
       const a = (i / n) * Math.PI * 2 + rand(-0.1, 0.1), v = power * rand(0.75, 1);
-      if (parts.length < 1600) parts.push({ kind: "streak", x, y, px: x, py: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: L.cell * 5, s: L.cell * 0.07, life: rand(0.7, 1.15), age: 0, color, drag: 1.9 });
+      if (parts.length < 2400) parts.push({ kind: "streak", x, y, px: x, py: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: L.cell * 5, s: L.cell * 0.07, life: rand(0.7, 1.15), age: 0, color, drag: 1.9 });
     }
     fx.push({ t: performance.now(), dur: 260, draw: (k) => { lit(() => { ctx.globalAlpha = 1 - k; const s = L.cell * (1 + k * 3); ctx.drawImage(glow[color], x - s / 2, y - s / 2, s, s); }); } });
   }
   function lit(fn) { ctx.save(); ctx.globalCompositeOperation = "lighter"; fn(); ctx.restore(); }
 
   function celebrate(res, mid) {
-    const now = performance.now(), u = L.cell, big = res.lines + Math.min(res.combo, 10) * 0.5;
-    const SQ = 70, SQ_LEN = 150; // thump, then the lines squash to a glowing bar
+    const now = performance.now(), u = L.cell, big = res.lines + Math.min(res.combo, 10) * 0.6;
+    const SQ = 60, SQ_LEN = 160, STEP = 22; // thump, then a wave runs out from the drop and squashes each cell to a glowing bar
     const color = res.piece.color, hex = HEX[color], size = N * u;
+    const pr = res.r + (res.shape.h - 1) / 2, pc = res.c + (res.shape.w - 1) / 2; // the dropped block's centre, in cells
+    const delayOf = (i) => Math.round(Math.abs((i % N) - pc) + Math.abs(Math.floor(i / N) - pr)) * STEP;
     sfx.clear(res.lines, res.combo);
 
-    const line = (idx, horiz) => fx.push({
-      t: now, dur: SQ + SQ_LEN + 420, draw: (k, ms) => {
-        const a = clamp((ms - SQ) / SQ_LEN, 0, 1), b = clamp((ms - SQ - SQ_LEN) / 420, 0, 1), e = a * a;
-        const cx = horiz ? L.gx + size / 2 : L.gx + (idx + 0.5) * u, cy = horiz ? L.gy + (idx + 0.5) * u : L.gy + size / 2;
-        if (a < 1) {
-          for (let j = 0; j < N; j++) {
-            const i = horiz ? idx * N + j : j * N + idx, [x, y] = cellPos(i), q = 1 - e * 0.9;
-            const w = horiz ? u : u * q, h = horiz ? u * q : u;
+    const line = (idx, horiz) => {
+      const cells = Array.from({ length: N }, (_, j) => (horiz ? idx * N + j : j * N + idx));
+      const last = Math.max(...cells.map(delayOf));
+      fx.push({
+        t: now, dur: SQ + last + SQ_LEN + 520, draw: (k, ms) => {
+          const cx = horiz ? L.gx + size / 2 : L.gx + (idx + 0.5) * u, cy = horiz ? L.gy + (idx + 0.5) * u : L.gy + size / 2;
+          for (const i of cells) {
+            const m = ms - delayOf(i), a = clamp((m - SQ) / SQ_LEN, 0, 1);
+            if (a >= 1) continue;
+            const [x, y] = cellPos(i), e = a * a, pop = m > 0 && m < SQ ? 1 + 0.18 * Math.sin((Math.PI * m) / SQ) : 1, q = (1 - e * 0.92) * pop;
+            const w = horiz ? u * pop : u * q, h = horiz ? u * q : u * pop;
             ctx.drawImage(sprites[res.filled[i]], x - w / 2, y - h / 2, w, h);
-            ctx.globalAlpha = clamp(ms / SQ, 0, 1) * 0.45 + a * 0.55; ctx.drawImage(white, x - w / 2, y - h / 2, w, h); ctx.globalAlpha = 1;
+            ctx.globalAlpha = clamp(m / SQ, 0, 1) * 0.5 + a * 0.5; ctx.drawImage(white, x - w / 2, y - h / 2, w, h); ctx.globalAlpha = 1;
           }
-        }
-        if (a > 0) lit(() => {
-          const reach = size / 2 + b * L.W * 0.6, th = u * (0.5 * a * (1 - b) + 0.02);
-          const g = horiz ? ctx.createLinearGradient(cx - reach, 0, cx + reach, 0) : ctx.createLinearGradient(0, cy - reach, 0, cy + reach);
-          g.addColorStop(0, hex + "00"); g.addColorStop(0.3, hex); g.addColorStop(0.5, "#ffffff"); g.addColorStop(0.7, hex); g.addColorStop(1, hex + "00");
-          ctx.fillStyle = g; ctx.globalAlpha = (1 - b) * a;
-          for (const [m, al] of [[1, 1], [2.6, 0.35], [5, 0.15]]) {
-            ctx.globalAlpha = (1 - b) * a * al;
-            if (horiz) ctx.fillRect(cx - reach, cy - (th * m) / 2, reach * 2, th * m); else ctx.fillRect(cx - (th * m) / 2, cy - reach, th * m, reach * 2);
-          }
-        });
-      },
-    });
+          const a = clamp((ms - SQ - last * 0.5) / SQ_LEN, 0, 1), b = clamp((ms - SQ - last - SQ_LEN) / 520, 0, 1);
+          if (a > 0) lit(() => {
+            const reach = size / 2 + out3(b) * L.W, th = u * (0.7 * a * (1 - b) + 0.03);
+            const g = horiz ? ctx.createLinearGradient(cx - reach, 0, cx + reach, 0) : ctx.createLinearGradient(0, cy - reach, 0, cy + reach);
+            g.addColorStop(0, hex + "00"); g.addColorStop(0.28, hex); g.addColorStop(0.5, "#ffffff"); g.addColorStop(0.72, hex); g.addColorStop(1, hex + "00");
+            ctx.fillStyle = g;
+            for (const [mul, al] of [[1, 1], [2.8, 0.4], [6, 0.18], [11, 0.07]]) {
+              ctx.globalAlpha = (1 - b) * a * al;
+              if (horiz) ctx.fillRect(cx - reach, cy - (th * mul) / 2, reach * 2, th * mul); else ctx.fillRect(cx - (th * mul) / 2, cy - reach, th * mul, reach * 2);
+            }
+          });
+        },
+      });
+    };
     res.rows.forEach((i) => line(i, true));
     res.cols.forEach((i) => line(i, false));
 
-    // the cleared blocks shatter: tumbling chunks and sparks in their own colours
-    later(SQ + SQ_LEN - 40, () => {
-      res.cleared.forEach((i) => {
-        const [x, y] = cellPos(i), col = res.filled[i], dx = x - mid[0], dy = y - mid[1], d = Math.hypot(dx, dy) || 1;
-        for (let k = 0; k < few(res.cleared.length > 24 ? 4 : 6); k++) {
-          const push = u * rand(3, 9 + big);
-          parts.push({ kind: "chunk", x: x + rand(-0.3, 0.3) * u, y: y + rand(-0.3, 0.3) * u, vx: (dx / d) * push * 0.5 + rand(-1, 1) * u * 5, vy: (dy / d) * push * 0.4 - rand(2, 9) * u, g: u * 26, s: u * rand(0.14, 0.42), rot: rand(0, 6), vr: rand(-12, 12), life: rand(0.8, 1.4), age: 0, color: col, drag: 0.2 });
-        }
-        for (let k = 0; k < few(5); k++) spark(x, y, col, u * (8 + big * 1.5), u * 0.42, 0.8, u * 4);
-      });
-      fx.push({ t: performance.now(), dur: 650, draw: (k) => lit(() => {
-        ctx.globalAlpha = (1 - k) * 0.9; ctx.strokeStyle = hex; ctx.lineWidth = u * 0.5 * (1 - k) + 1;
-        ctx.beginPath(); ctx.arc(mid[0], mid[1], out3(k) * u * (4 + big), 0, Math.PI * 2); ctx.stroke();
-      }) });
-      fx.push({ t: performance.now(), dur: 240, draw: (k) => { ctx.globalAlpha = (1 - k) * Math.min(0.1 + big * 0.03, 0.28); ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.roundRect(L.x, L.y, L.size, L.size, u * 0.16); ctx.fill(); ctx.globalAlpha = 1; } });
-      if (!calm.matches) shake = { t: performance.now(), dur: 300 + big * 40, amp: Math.min(3 + big * 2.2, 18) };
+    // each cell shatters the moment the wave squashes it: tumbling chunks and sparks in its own colour
+    const dense = res.cleared.length > 24;
+    res.cleared.forEach((i) => later(SQ + delayOf(i) + SQ_LEN - 50, () => {
+      const [x, y] = cellPos(i), col = res.filled[i], dx = x - mid[0], dy = y - mid[1], d = Math.hypot(dx, dy) || 1;
+      for (let k = 0; k < few(dense ? 6 : 9); k++) {
+        const push = u * rand(4, 11 + big * 1.2);
+        if (parts.length < 2400) parts.push({ kind: "chunk", x: x + rand(-0.3, 0.3) * u, y: y + rand(-0.3, 0.3) * u, vx: (dx / d) * push * 0.6 + rand(-1, 1) * u * 6, vy: (dy / d) * push * 0.45 - rand(3, 11) * u, g: u * 28, s: u * rand(0.16, 0.48), rot: rand(0, 6), vr: rand(-14, 14), life: rand(0.9, 1.6), age: 0, color: col, drag: 0.2 });
+      }
+      for (let k = 0; k < few(dense ? 5 : 8); k++) spark(x, y, col, u * (10 + big * 2), u * 0.5, 0.9, u * 4);
+    }));
+
+    // impact: board punch, two shockwaves, a soft flash, screen shake
+    later(SQ + SQ_LEN - 60, () => {
+      const t = performance.now();
+      if (!calm.matches) {
+        punch = { t, dur: 260, amp: Math.min(0.025 + big * 0.008, 0.07) };
+        shake = { t, dur: 360 + big * 55, amp: Math.min(5 + big * 2.8, 26) };
+      }
+      [[0, hex, 0.55, 1], [110, "#ffffff", 0.3, 0.75]].forEach(([delay, c, w, al]) => fx.push({ t: t + delay, dur: 720, draw: (k) => lit(() => {
+        ctx.globalAlpha = (1 - k) * al; ctx.strokeStyle = c; ctx.lineWidth = u * w * (1 - k) + 1;
+        ctx.beginPath(); ctx.arc(mid[0], mid[1], out3(k) * u * (6 + big * 1.6), 0, Math.PI * 2); ctx.stroke();
+      }) }));
+      fx.push({ t, dur: 260, draw: (k) => { ctx.globalAlpha = (1 - k) * Math.min(0.12 + big * 0.03, 0.3); ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.roundRect(L.x, L.y, L.size, L.size, u * 0.16); ctx.fill(); ctx.globalAlpha = 1; } });
+      // fireworks off the ends of every cleared line
+      const ends = [];
+      res.rows.forEach((y) => { const yy = L.gy + (y + 0.5) * u; ends.push([L.x - u * 0.2, yy], [L.x + L.size + u * 0.2, yy]); });
+      res.cols.forEach((x) => { const xx = L.gx + (x + 0.5) * u; ends.push([xx, L.y - u * 0.2], [xx, L.y + L.size + u * 0.2]); });
+      ends.slice(0, 8).forEach(([x, y], n) => later(n * 45, () => firework(x, y, color, 22, u * rand(5, 7.5))));
     });
 
     const cx = L.x + L.size / 2, cy = L.y + L.size / 2, u2 = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--u"));
-    later(150, () => say("pts", clamp(mid[0], L.x + u2 * 1.2, L.x + L.size - u2 * 1.2), clamp(mid[1], L.y + u2 * 0.5, cy - L.size * 0.24 - u2 * 0.95), [["", "+" + fmt(res.gained), "#fff"]]));
-    later(260, () => say("praise", cx, cy - L.size * 0.24, [["", PRAISE[Math.min(res.lines, 5)], mix(hex, 255, 0.25)]]));
-    if (res.combo > 1) later(430, () => {
+    edgeFlash(hex, res.lines > 1 || res.combo > 1 ? 1 : 0.55);
+    later(150, () => say("pts", clamp(mid[0], L.x + u2 * 1.2, L.x + L.size - u2 * 1.2), Math.max(L.y + u2 * 1.3, Math.min(mid[1], cy - L.size * 0.24 - u2 * 0.95)), [["", "+" + fmt(res.gained), "#fff"]]));
+    later(240, () => say("praise", cx, cy - L.size * 0.24, [["", PRAISE[Math.min(res.lines, 5)], mix(hex, 255, 0.25)]]));
+    if (res.combo > 1) later(420, () => {
       say("slam", cx, cy + L.size * 0.04, [["w", "Combo", "#fff"], ["n", String(res.combo), HEX[3]]], res.combo);
-      edgeFlash(res.combo >= 5 ? HEX[8] : hex);
-      const n = Math.min(2 + res.combo, 9);
-      for (let i = 0; i < n; i++) later(i * 95, () => firework(L.x + rand(0.08, 0.92) * L.size, L.y + rand(0.06, 0.8) * L.size, 1 + Math.floor(Math.random() * 8), 30, u * rand(6, 10)));
+      edgeFlash(res.combo >= 5 ? HEX[8] : hex, 1);
+      if (!calm.matches) punch = { t: performance.now(), dur: 300, amp: Math.min(0.03 + res.combo * 0.004, 0.06) };
+      const n = Math.min(4 + res.combo * 1.5, 14);
+      for (let i = 0; i < n; i++) later(i * 80, () => firework(L.x + rand(0.04, 0.96) * L.size, L.y + rand(0.04, 0.85) * L.size, 1 + Math.floor(Math.random() * 8), 34, u * rand(7, 11.5)));
     });
-    else if (res.lines > 1) {
-      edgeFlash(hex);
-      for (let i = 0; i < res.lines * 2; i++) later(300 + i * 90, () => firework(L.x + rand(0.1, 0.9) * L.size, L.y + rand(0.1, 0.8) * L.size, 1 + Math.floor(Math.random() * 8), 26, u * rand(6, 9)));
-    }
+    else for (let i = 0; i < res.lines * 2 + 1; i++) later(300 + i * 85, () => firework(L.x + rand(0.1, 0.9) * L.size, L.y + rand(0.1, 0.8) * L.size, 1 + Math.floor(Math.random() * 8), 28, u * rand(6, 9.5)));
     if (res.allClear) {
       later(560, () => {
         say("clear", cx, cy - L.size * 0.02 + (res.combo > 1 ? L.size * 0.3 : L.size * 0.12), [["", "All clear!", ""]]);
-        edgeFlash(HEX[3]);
-        for (let i = 0; i < few(170); i++) parts.push({ kind: "confetti", x: rand(0, L.W), y: rand(-L.H * 0.5, -10), vx: rand(-40, 40), vy: rand(150, 420), g: 120, s: rand(6, 13), rot: rand(0, 6), vr: rand(-9, 9), life: rand(2.2, 3.6), age: 0, color: 1 + (i % 8), drag: 0.2 });
-        for (let i = 0; i < 8; i++) later(i * 110, () => firework(L.x + rand(0, 1) * L.size, L.y + rand(0, 0.9) * L.size, 1 + i, 38, u * 10));
+        edgeFlash(HEX[3], 1);
+        for (let i = 0; i < few(240); i++) parts.push({ kind: "confetti", x: rand(0, L.W), y: rand(-L.H * 0.6, -10), vx: rand(-50, 50), vy: rand(150, 460), g: 120, s: rand(7, 15), rot: rand(0, 6), vr: rand(-10, 10), life: rand(2.4, 3.8), age: 0, color: 1 + (i % 8), drag: 0.2 });
+        for (let i = 0; i < 12; i++) later(i * 100, () => firework(L.x + rand(0, 1) * L.size, L.y + rand(0, 0.9) * L.size, 1 + (i % 8), 42, u * 11));
       });
       sfx.all();
     }
@@ -342,7 +364,7 @@
     if (cls === "praise" || cls === "slam") $("shout").querySelectorAll("." + cls).forEach((o) => { if (o !== d) o.remove(); });
     setTimeout(() => d.remove(), 2100);
   }
-  function edgeFlash(c) { const e = $("edge"); e.style.setProperty("--e", c); e.classList.remove("on"); void e.offsetWidth; e.classList.add("on"); }
+  function edgeFlash(c, strength) { const e = $("edge"); e.style.setProperty("--e", c); e.style.setProperty("--eo", strength || 1); e.classList.remove("on"); void e.offsetWidth; e.classList.add("on"); }
 
   function die() {
     deadAt = performance.now();
@@ -371,6 +393,12 @@
       const k = (now - shake.t) / shake.dur;
       if (k >= 1) shake = null; else { const a = shake.amp * (1 - k) * (1 - k); ctx.translate(rand(-a, a), rand(-a, a)); }
     }
+    if (punch) {
+      // the whole board kicks: a quick swell and settle around its centre
+      const k = (now - punch.t) / punch.dur;
+      if (k >= 1) punch = null;
+      else if (k > 0) { const z = 1 + punch.amp * Math.sin(Math.PI * k) * (1 - k * 0.6), cx = L.x + L.size / 2, cy = L.y + L.size / 2; ctx.translate(cx, cy); ctx.scale(z, z); ctx.translate(-cx, -cy); }
+    }
     ctx.drawImage(boardImg, L.x, L.y, L.size, L.size);
 
     /* blocks on the board; lines about to clear take the held block's colour and pulse */
@@ -383,7 +411,7 @@
       if (ghost && ghost.lines.has(i)) sp = sprites[ghost.color];
       if (deadAt && now - deadAt > (N - 1 - Math.floor(i / N)) * 110) sp = gray;
       const t = pops.get(i);
-      if (t !== undefined) { const k = (now - t) / 190; if (k >= 1) pops.delete(i); else z = 1 + 0.16 * Math.sin(Math.PI * k); }
+      if (t !== undefined) { const k = (now - t) / 230; if (k >= 1) pops.delete(i); else z = 1 + 0.24 * Math.sin(Math.PI * k); }
       const s = L.cell * z;
       ctx.drawImage(sp, x - (s - L.cell) / 2, y - (s - L.cell) / 2, s, s);
       if (ghost && ghost.lines.has(i)) { ctx.globalAlpha = 0.12 + 0.3 * pulse; ctx.drawImage(white, x, y, L.cell, L.cell); ctx.globalAlpha = 1; }

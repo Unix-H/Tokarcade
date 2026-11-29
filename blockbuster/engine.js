@@ -97,17 +97,19 @@
     return weights.length - 1;
   }
   /** three pieces from three different families, in three different colours */
-  function randomSet(rng) {
+  function randomSet(rng, soft) {
     const pool = FAMILY_LIST.slice();
     const colors = Array.from({ length: COLORS }, (_, i) => i + 1);
     const set = [];
     for (let k = 0; k < 3; k++) {
-      const f = pool.splice(weightedIndex(pool.map((p) => p.weight), rng), 1)[0];
+      // soft: big blocks come up less often (weights pulled towards even)
+      const f = pool.splice(weightedIndex(pool.map((p) => (soft && soft !== 1 ? Math.pow(p.weight, soft) : p.weight)), rng), 1)[0];
       const color = colors.splice(Math.floor(rng() * colors.length), 1)[0];
       set.push({ shape: f.ids[Math.floor(rng() * f.ids.length)], color });
     }
     return set;
   }
+  /* the dot is dealt elsewhere in the real game; its normal pool is the other 40 shapes */
   /** can all pieces be placed in some order, counting lines cleared on the way? */
   function solvable(board, shapes, budget) {
     if (!shapes.length) return true;
@@ -120,26 +122,131 @@
     }
     return false;
   }
-  function deal(board, rng) {
-    let partial = null;
-    for (let t = 0; t < 60; t++) {
-      const set = randomSet(rng);
-      const shapes = set.map((p) => SHAPES[p.shape]);
-      if (!partial && shapes.some((s) => fitsAnywhere(board, s))) partial = set;
-      shapes.sort((a, b) => b.cells.length - a.cells.length);
-      if (solvable(board, shapes, { n: 6000 })) return set;
+  const shuffled = (a, rng) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  /** depth-first: a block that fits, then another family that still fits after it, then a third */
+  function buildSet(board, rng) {
+    let steps = 300000;
+    const colors = shuffled(Array.from({ length: COLORS }, (_, i) => i + 1), rng);
+    const go = (b, picked) => {
+      if (picked.length === 3) return picked;
+      const fams = new Set(picked.map((id) => SHAPES[id].family));
+      for (const id of shuffled(SHAPES.map((s) => s.id), rng)) {
+        const s = SHAPES[id];
+        if (fams.has(s.family)) continue;
+        for (let r = 0; r <= N - s.h; r++) for (let c = 0; c <= N - s.w; c++) {
+          if (--steps < 0) return null;
+          if (!fits(b, s, r, c)) continue;
+          const got = go(drop(b, s, r, c, 1).board, picked.concat(id));
+          if (got) return got;
+        }
+      }
+      return null;
+    };
+    const ids = go(board, []);
+    return ids && shuffled(ids, rng).map((shape, i) => ({ shape, color: colors[i] }));
+  }
+
+  /* ── the helping dealer ──
+   * The real game's dealer picks between named strategies, several of them there to help:
+   * CLEAR_HELP, LOW_WEIGHT_CLEAR, REGRESSION_FILL_CLEAR, CLEAR_BOARD_MODEL, algo_fill_prefect.
+   * Their internals are not public, so this is our own take on the idea: look at many
+   * candidate sets and usually hand over one that can clear the most lines.
+   * Boards are 8 row bitmasks here so the search stays fast. */
+  const MASK = SHAPES.map((s) => { const m = new Array(s.h).fill(0); s.cells.forEach(([r, c]) => { m[r] |= 1 << c; }); return m; });
+  const toRows = (board) => { const rows = new Array(N).fill(0); for (let i = 0; i < N * N; i++) if (board[i]) rows[i >> 3] |= 1 << (i & 7); return rows; };
+  const bits = (x) => { let n = 0; while (x) { x &= x - 1; n++; } return n; };
+  /** every legal drop of shape `id` on `rows`: [new rows, lines cleared] */
+  function drops(rows, id, out) {
+    const s = SHAPES[id], m = MASK[id];
+    for (let r = 0; r <= N - s.h; r++) for (let c = 0; c <= N - s.w; c++) {
+      let ok = true;
+      for (let y = 0; y < s.h; y++) if (rows[r + y] & (m[y] << c)) { ok = false; break; }
+      if (!ok) continue;
+      const nr = rows.slice();
+      for (let y = 0; y < s.h; y++) nr[r + y] |= m[y] << c;
+      let full = 255, lines = 0;
+      for (let y = 0; y < N; y++) full &= nr[y];
+      for (let y = 0; y < N; y++) if (nr[y] === 255) { nr[y] = 0; lines++; }
+      if (full) { lines += bits(full); for (let y = 0; y < N; y++) nr[y] &= ~full; }
+      out.push([nr, lines]);
     }
-    return partial || randomSet(rng); // the board is simply too full for a fair set
+  }
+  /** rewards boards with nearly full lines, so the search looks for set-ups as well as clears */
+  function shapeValue(rows) {
+    let v = 0, cols = 0;
+    for (let y = 0; y < N; y++) { const b = bits(rows[y]); v += b * b; }
+    for (let x = 0; x < N; x++) { cols = 0; for (let y = 0; y < N; y++) if (rows[y] >> x & 1) cols++; v += cols * cols; }
+    return v;
+  }
+  /** beam search over orders and spots: best number of lines the set can clear, and whether it fits at all */
+  function potential(rows, ids) {
+    let beam = [{ rows, left: ids, lines: 0, hits: 0 }];
+    for (let depth = 0; depth < ids.length; depth++) {
+      const next = [];
+      for (const st of beam) st.left.forEach((id, k) => {
+        const out = [];
+        drops(st.rows, id, out);
+        const left = st.left.filter((_, j) => j !== k);
+        for (const [nr, l] of out) next.push({ rows: nr, left, lines: st.lines + l, hits: st.hits + (l > 0 ? 1 : 0), v: (st.lines + l) * 1000 + shapeValue(nr) });
+      });
+      if (!next.length) return { fits: false, lines: 0, hits: 0 };
+      next.sort((a, b) => b.v - a.v);
+      beam = next.slice(0, 18);
+    }
+    const best = beam.reduce((a, b) => (b.v > a.v ? b : a));
+    let fill = 0;
+    for (let y = 0; y < N; y++) fill += bits(best.rows[y]);
+    return { fits: true, lines: best.lines, hits: best.hits, fill };
+  }
+  /* how generous the dealer is; tuned with simulated players */
+  const HELPER = {
+    help: 1,        // share of deals that pick the most helpful set; the rest are plain fair sets
+    tries: 60,      // sets compared per helped deal
+    lines: 2,       // value per line the set can clear
+    hits: 1,        // value per block in the set that clears something
+    fill: 0.12,     // cost per filled cell left behind
+    crowded: 99,    // filled cells from which every deal is helped and emptying the board counts double
+    soft: 0.6,      // 1 = normal block mix; lower = flatter mix with fewer big blocks in helped deals
+    // casual simulated player, 140 games: median score 3,719 -> 4,617, survival 41 -> 53 moves
+  };
+  function deal(board, rng, opts) {
+    const rows = toRows(board), H = HELPER;
+    let filled = 0;
+    for (let i = 0; i < N * N; i++) if (board[i]) filled++;
+    const tight = filled >= H.crowded;
+    const help = !(opts && opts.plain) && (tight || rng() < H.help);
+    let partial = null, bestSet = null, bestScore = -1;
+    for (let t = 0; t < (help ? H.tries : 60); t++) {
+      const set = randomSet(rng, help ? H.soft : 0), ids = set.map((p) => p.shape);
+      const pot = potential(rows, ids);
+      let ok = pot.fits;
+      if (!ok) {
+        const shapes = ids.map((id) => SHAPES[id]);
+        if (!partial && shapes.some((s) => fitsAnywhere(board, s))) partial = set;
+        ok = solvable(board, shapes.sort((a, b) => b.cells.length - a.cells.length), { n: 6000 });
+      }
+      if (!ok) continue;
+      if (!help) return set;
+      // lines it can clear, how many of the three help, and how empty it leaves the board
+      const score = pot.lines * H.lines + pot.hits * H.hits - pot.fill * H.fill * (tight ? 2 : 1) + rng() * 0.5;
+      if (score > bestScore) { bestScore = score; bestSet = set; }
+    }
+    if (help && !bestSet) return deal(board, rng, { plain: true }); // crowded board: fall back to the full fair search
+    if (bestSet) return bestSet;
+    // nearly full board: placeable sets are rare, so build one block by block instead of guessing
+    const built = buildSet(board, rng);
+    if (built) return built;
+    return partial || randomSet(rng); // no three different blocks fit any more: the game is over
   }
 
   /* ── game ── */
-  function create(rng) {
+  function create(rng, opts) {
     rng = rng || Math.random;
     const g = {
       board: emptyBoard(), tray: [null, null, null], score: 0, combo: 0, setCleared: false,
       over: false, bestCombo: 0, lines: 0,
     };
-    g.tray = deal(g.board, rng);
+    g.tray = deal(g.board, rng, opts);
 
     g.canPlace = (slot, r, c) => !g.over && !!g.tray[slot] && fits(g.board, SHAPES[g.tray[slot].shape], r, c);
     g.usable = (slot) => !!g.tray[slot] && fitsAnywhere(g.board, SHAPES[g.tray[slot].shape]);
@@ -165,7 +272,7 @@
         // a combo only dies when a whole set of three clears nothing
         if (!g.setCleared) { res.comboLost = g.combo; g.combo = 0; }
         g.setCleared = false;
-        g.tray = deal(g.board, rng);
+        g.tray = deal(g.board, rng, opts);
         res.dealt = true;
       }
       g.over = !g.tray.some((p, i) => p && g.usable(i));
@@ -188,7 +295,7 @@
     return g;
   }
 
-  const api = { N, COLORS, SHAPES, FAMILY_LIST, emptyBoard, fits, fitsAnywhere, fullLines, drop, lineScore, randomSet, solvable, deal, create, ALL_CLEAR };
+  const api = { HELPER, potential, toRows, N, COLORS, SHAPES, FAMILY_LIST, emptyBoard, fits, fitsAnywhere, fullLines, drop, lineScore, randomSet, solvable, deal, create, ALL_CLEAR };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BB = api;
 })(typeof window !== "undefined" ? window : globalThis);
