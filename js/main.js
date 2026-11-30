@@ -10,6 +10,7 @@
     blockbuster: (v) => v + " pts",
     boxslicer: (v) => v + " pts",
     "atlas-10": (v) => v + "/197 · 10 min",
+    meteor: (v) => v + " pts",
   };
   document.querySelectorAll("[data-best]").forEach((el) => {
     const k = el.dataset.best;

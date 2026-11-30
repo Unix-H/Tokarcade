@@ -226,6 +226,17 @@ button { font: inherit; color: inherit; }
 /* atlas rush */
 .t-atlas .land { fill: currentColor; fill-opacity: 0; stroke-width: 1.5; transition: fill-opacity 0.35s var(--ease); transition-delay: calc(var(--k) * 180ms); }
 .card:hover .t-atlas .land { fill-opacity: 0.85; }
+/* meteor shower */
+.t-met .beam { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.t-met .bits { opacity: 0; }
+.t-met .rock, .t-met .rock2 { transition: transform 0.6s var(--ease); }
+.card:hover .t-met .beam { animation: met-beam 1.2s steps(6) infinite; }
+.card:hover .t-met .rock { animation: met-rock 1.2s steps(1) infinite; }
+.card:hover .t-met .bits { animation: met-bits 1.2s steps(1) infinite; }
+.card:hover .t-met .rock2 { transform: translate(10px, 8px); }
+@keyframes met-beam { 0% { stroke-dashoffset: 1; } 25%, 45% { stroke-dashoffset: 0; } 46%, 100% { stroke-dashoffset: 1; } }
+@keyframes met-rock { 0%, 40% { opacity: 1; } 41%, 100% { opacity: 0; } }
+@keyframes met-bits { 0%, 40% { opacity: 0; } 41%, 75% { opacity: 1; } 76%, 100% { opacity: 0; } }
 @keyframes ball { 0%,100% { transform: translate(0,0); } 25% { transform: translate(30px,-38px); } 50% { transform: translate(60px,0); } 75% { transform: translate(30px,-38px); } }
 @keyframes pad { 0%,100% { transform: translateX(0); } 50% { transform: translateX(60px); } }
 

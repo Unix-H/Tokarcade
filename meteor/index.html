@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Meteor Shower</title>
+  <meta name="description" content="First-person pixel space shooter. Blast incoming meteors with your laser, survive three saucer bosses.">
+  <meta name="theme-color" content="#02061a">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%2302061a'/%3E%3Cpath d='M5 4h6v1h1v6h-1v1H5v-1H4V5h1z' fill='%235a78c8'/%3E%3Cpath d='M6 6h2v2H6zM9 9h1v1H9z' fill='%233a4f8f'/%3E%3Cpath d='M0 15L5 10' stroke='%2300e1ff'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div class="scan" aria-hidden="true"></div>
+  <div class="hurt" id="hurt" aria-hidden="true"></div>
+  <div class="flashw" id="flashw" aria-hidden="true"></div>
+  <div class="pops" id="pops" aria-hidden="true"></div>
+  <div class="cross" id="cross" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+
+  <!-- HUD -->
+  <header class="hud-top">
+    <div class="score"><small>SCORE</small><b id="score">0</b></div>
+    <div class="boss" id="boss" hidden>
+      <div class="boss-name"><span id="boss-name">RED SAUCER</span><span id="boss-hp"></span></div>
+      <div class="boss-bar"><i id="boss-fill"></i></div>
+      <div class="boss-phase" id="boss-phase"></div>
+    </div>
+    <div class="top-r">
+      <div class="score r"><small>BEST</small><b id="best">0</b></div>
+      <button type="button" class="icon" id="mute" aria-label="Toggle sound">SND</button>
+      <button type="button" class="icon" id="pause" aria-label="Pause">II</button>
+    </div>
+  </header>
+  <footer class="hud-bot">
+    <div class="hull">
+      <div class="lbl"><span>HULL</span><span id="hp-txt">3000</span></div>
+      <div class="bar"><i id="hp-fill"></i></div>
+    </div>
+    <div class="mid">
+      <div class="inv">
+        <button type="button" class="slot empty" id="slot-charge" style="--c:#ffe14a"><small>CHARGE</small><b>0</b><kbd>E</kbd></button>
+        <button type="button" class="slot empty" id="slot-screw" style="--c:#5dff9c"><small>SCREW</small><b>0</b><kbd>Q</kbd></button>
+        <div class="slot empty" id="slot-drone" style="--c:#b48cff"><small>DRONE</small><b>-</b></div>
+      </div>
+      <div class="next" id="next"></div>
+    </div>
+    <div class="laser"><small>LASER</small><b id="laser">MK I</b><span id="laser-dmg">100 / 150 CORE</span></div>
+  </footer>
+  <div class="banner" id="banner" aria-live="polite"></div>
+
+  <!-- menu -->
+  <section class="screen" id="menu">
+    <a class="exit" href="../index.html">&lt; TOKARCADE</a>
+    <p class="kick">DEEP SPACE · SECTOR 7</p>
+    <h1>METEOR<br>SHOWER</h1>
+    <p class="sub">Meteors are heading straight for your ship. Aim with the cursor, hold to fire, and don't let them through.</p>
+    <ul class="legend">
+      <li><i class="m-normal"></i>METEOR<b data-pts="normal"></b></li>
+      <li><i class="m-silver"></i>SILVER<b data-pts="silver"></b></li>
+      <li><i class="m-gold"></i>GOLDEN<b data-pts="gold"></b></li>
+    </ul>
+    <p class="warn">Three saucers are hunting you. Every 2000 points, one shows up. Hit the glowing core for extra damage.</p>
+    <p class="sub">Rare <span class="lt">loot crates</span> fly in between bosses. Shoot one to grab a mega charge, a repair screw or an AI drone.</p>
+    <button type="button" class="go" id="start">LAUNCH</button>
+    <p class="keys"><span>HOLD MOUSE</span> FIRE · <span>E / RIGHT CLICK</span> CHARGE · <span>Q</span> REPAIR · <span>P</span> PAUSE · <span>M</span> SOUND</p>
+  </section>
+
+  <section class="screen" id="paused" hidden>
+    <h2>PAUSED</h2>
+    <button type="button" class="go" id="resume">RESUME</button>
+    <button type="button" class="go ghost" id="quit">QUIT TO MENU</button>
+  </section>
+
+  <section class="screen" id="over" hidden>
+    <p class="kick" id="over-kick">HULL BREACHED</p>
+    <h2 id="over-title">GAME OVER</h2>
+    <div class="final"><small>SCORE</small><b id="over-score">0</b><span id="over-best"></span></div>
+    <p class="sub" id="over-sub"></p>
+    <button type="button" class="go" id="again">FLY AGAIN</button>
+    <button type="button" class="go ghost" id="endless" hidden>KEEP GOING (ENDLESS)</button>
+    <a class="go ghost" href="../index.html">BACK TO TOKARCADE</a>
+  </section>
+
+  <noscript>Meteor Shower needs JavaScript.</noscript>
+  <script src="config.js"></script>
+  <script type="module" src="game.js"></script>
+</body>
+</html>
