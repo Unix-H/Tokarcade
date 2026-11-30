@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Atlas Rush</title>
+  <meta name="description" content="Name every country in the world before the clock runs out. Type a name, press Enter, watch the map fill in.">
+  <meta name="theme-color" content="#030a1f">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Ccircle cx='12' cy='12' r='10' fill='%23061638' stroke='%233d7bff' stroke-width='2'/%3E%3Cpath d='M2 12h20M12 2c3 3 3 17 0 20M12 2c-3 3-3 17 0 20' stroke='%238db0ff' stroke-width='1.5'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="exit" href="../index.html"><span aria-hidden="true">←</span> Tokarcade</a>
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/><path d="M2 12h20M12 2c3 3 3 17 0 20M12 2c-3 3-3 17 0 20" stroke="currentColor" stroke-width="1.5" opacity=".6"/></svg>
+      Atlas Rush
+    </div>
+    <div class="hud" id="hud">
+      <div><small>Found</small><b id="score">0<i>/197</i></b></div>
+      <div><small id="clock-label">Time left</small><b id="clock">—</b></div>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <svg class="map" id="map" role="img" aria-label="World map. Countries you name light up."></svg>
+    <div class="zoom" aria-label="Map zoom">
+      <button type="button" data-z="in" aria-label="Zoom in">+</button>
+      <button type="button" data-z="out" aria-label="Zoom out">−</button>
+      <button type="button" data-z="reset" aria-label="Reset view">⟲</button>
+    </div>
+    <div class="tip" id="tip" hidden></div>
+
+    <!-- start screen -->
+    <section class="panel" id="start">
+      <p class="kicker">197 countries · one map</p>
+      <h1>Name the <em>whole</em> world.</h1>
+      <p class="sub">Type a country, hit <kbd>Enter</kbd>, and it lights up. How many can you get before the clock hits zero?</p>
+      <div class="modes" role="radiogroup" aria-label="Time limit">
+        <button type="button" role="radio" class="mode" data-mode="5" aria-checked="true"><b>5</b><span>minutes</span><small data-best-mode="5"></small></button>
+        <button type="button" role="radio" class="mode" data-mode="10" aria-checked="false"><b>10</b><span>minutes</span><small data-best-mode="10"></small></button>
+        <button type="button" role="radio" class="mode" data-mode="custom" aria-checked="false"><b>⋯</b><span>custom</span><small></small></button>
+        <button type="button" role="radio" class="mode" data-mode="inf" aria-checked="false"><b>∞</b><span>infinite</span><small data-best-mode="inf"></small></button>
+      </div>
+      <label class="custom" id="custom" hidden>
+        <span>Minutes</span>
+        <button type="button" class="step" data-step="-1" aria-label="One minute less">−</button>
+        <input id="custom-min" type="number" inputmode="numeric" min="1" max="120" value="15">
+        <button type="button" class="step" data-step="1" aria-label="One minute more">+</button>
+      </label>
+      <button type="button" class="btn" id="play">Play <span aria-hidden="true">→</span></button>
+    </section>
+
+    <!-- end screen -->
+    <section class="panel end" id="end" hidden>
+      <p class="kicker" id="end-kicker">Time's up</p>
+      <div class="big"><b id="end-score">0</b><span>/197</span></div>
+      <p class="sub" id="end-sub"></p>
+      <div class="end-cont" id="end-cont"></div>
+      <div class="row">
+        <button type="button" class="btn" id="again">Play again</button>
+        <button type="button" class="btn ghost" id="review">See the map</button>
+      </div>
+      <details class="missed" id="missed-wrap">
+        <summary>Countries you missed <b id="missed-n"></b></summary>
+        <div id="missed"></div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="dock" id="dock">
+    <form class="entry" id="entry" autocomplete="off">
+      <input id="guess" type="text" placeholder="Type a country and press Enter" aria-label="Country name" spellcheck="false" autocapitalize="off" autocorrect="off" disabled>
+      <span class="flash" id="flash" role="status" aria-live="polite"></span>
+    </form>
+    <div class="conts" id="conts"></div>
+    <button type="button" class="giveup" id="giveup" disabled>Give up</button>
+    <button type="button" class="giveup" id="menu" hidden>New game</button>
+  </footer>
+
+  <noscript>Atlas Rush needs JavaScript.</noscript>
+  <script src="map.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
