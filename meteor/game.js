@@ -142,15 +142,25 @@ const METEOR_LOOK = {
   normal: () => new THREE.MeshLambertMaterial({ color: pick([0x8a98c4, 0x7d8bb8, 0x93a0c8]), emissive: 0x1a2a5c, flatShading: true }),
   silver: () => new THREE.MeshPhongMaterial({ color: 0xc9d6ef, emissive: 0x1d2a4a, specular: 0xffffff, shininess: 80, flatShading: true }),
   gold: () => new THREE.MeshPhongMaterial({ color: 0xffc23a, emissive: 0x5a3600, specular: 0xfff2b0, shininess: 70, flatShading: true }),
+  explosive: () => new THREE.MeshLambertMaterial({ color: 0x6a2418, emissive: 0xff5a1f, emissiveIntensity: 0.5, flatShading: true }),
+  ice: () => new THREE.MeshPhongMaterial({ color: 0xbfeaff, emissive: 0x1f5a8a, specular: 0xffffff, shininess: 100, transparent: true, opacity: 0.88, flatShading: true }),
+  armored: () => new THREE.MeshLambertMaterial({ color: 0x3a4258, emissive: 0x0a0f1e, flatShading: true }),
 };
-const SHARD = { normal: [0x8a9cc8, 0x4a5a85, 0x00e1ff], silver: [0xffffff, 0xc9d6ef, 0x9cc0ff], gold: [0xffe08a, 0xffc23a, 0xffffff] };
+const crystalGeo = new THREE.IcosahedronGeometry(1, 0).scale(0.85, 1.35, 0.85);
+const weakGeo = new THREE.OctahedronGeometry(0.42, 0);
+const shockGeo = new THREE.IcosahedronGeometry(1, 1);
+const SHARD = {
+  normal: [0x8a9cc8, 0x4a5a85, 0x00e1ff], silver: [0xffffff, 0xc9d6ef, 0x9cc0ff], gold: [0xffe08a, 0xffc23a, 0xffffff],
+  explosive: [0xff5a1f, 0xffc93a, 0x6a2418], ice: [0xe6fbff, 0x9fe6ff, 0x5ac8ff], armored: [0x3a4258, 0x8a9cc8, 0x00e1ff],
+};
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const basicCache = new Map();
 const basic = (c) => { if (!basicCache.has(c)) basicCache.set(c, new THREE.MeshBasicMaterial({ color: c })); return basicCache.get(c); };
 
 /* ───────────── audio (synthesised, no files) ───────────── */
-let ac = null, master = null, noiseBuf = null;
+let ac = null, master = null, noiseBuf = null, musicGain = null;
+let musicOn = store.get("meteor-music") !== false;
 let muted = !!store.get("meteor-mute");
 function audio() {
   if (!ac) {
@@ -160,6 +170,9 @@ function audio() {
     master = ac.createGain();
     master.gain.value = muted ? 0 : 0.45;
     master.connect(ac.destination);
+    musicGain = ac.createGain();
+    musicGain.gain.value = musicOn ? CFG.music.volume : 0;
+    musicGain.connect(master);
     noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
     const d = noiseBuf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -205,6 +218,79 @@ const sfx = {
   charge() { noise(0.9, 0.5, 5000, 80); tone("sawtooth", 90, 30, 0.8, 0.3); tone("square", 2600, 120, 0.5, 0.1); },
 };
 
+/* ───────────── music (chiptune, scheduled ahead with WebAudio) ───────────── */
+const mtof = (n) => 440 * Math.pow(2, (n - 69) / 12);
+const SONGS = {
+  shower: { bpm: 116, chords: [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]] },   // Am F C G
+  boss:   { bpm: 148, chords: [[57, 60, 64], [57, 60, 64], [53, 57, 60], [52, 56, 59]] },   // Am Am F E
+};
+const BOSS_LEAD = [0, 2, 1, 2, 0, 2, 1, 0];
+const music = { song: null, step: 0, next: 0 };
+function mnote(type, freq, t, dur, vol) {
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(musicGain);
+  o.start(t);
+  o.stop(t + dur + 0.02);
+}
+function mkick(t, vol) {
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = "sine";
+  o.frequency.setValueAtTime(150, t);
+  o.frequency.exponentialRampToValueAtTime(40, t + 0.12);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+  o.connect(g).connect(musicGain);
+  o.start(t);
+  o.stop(t + 0.16);
+}
+function mhat(t, dur, vol, freq) {
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  s.buffer = noiseBuf;
+  f.type = "highpass";
+  f.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  s.connect(f).connect(g).connect(musicGain);
+  s.start(t, Math.random() * 0.5);
+  s.stop(t + dur);
+}
+function playStep(song, step, t) {
+  const S = SONGS[song], bar = Math.floor(step / 16) % 4, s = step % 16, ch = S.chords[bar], root = ch[0];
+  const sx = 60 / S.bpm / 4;
+  if (song === "shower") {
+    if (s % 4 === 0) mnote("triangle", mtof(root - 24), t, sx * 3.5, 0.22);
+    if (s % 4 === 2) mnote("triangle", mtof(root - 12), t, sx * 1.5, 0.12);
+    if (s % 2 === 0) mnote("square", mtof(ch[(s / 2) % 3] + 12 + (s >= 8 ? 12 : 0)), t, sx * 1.6, 0.022);
+    if (s % 4 === 2) mhat(t, 0.04, 0.03, 7000);
+  } else {
+    if (s % 4 === 0) mkick(t, 0.3);
+    if (s === 4 || s === 12) mhat(t, 0.12, 0.08, 1800);
+    if (s % 2 === 1) mhat(t, 0.03, 0.025, 8000);
+    mnote("square", mtof(root - 24 + (s % 2 ? 12 : 0)), t, sx * 0.8, 0.04);
+    if (s % 2 === 0) mnote("square", mtof(ch[BOSS_LEAD[(s / 2) % 8]] + 12 + (bar % 2 ? 0 : 12)), t, sx * 1.8, 0.028);
+  }
+}
+function playMusic(song) {
+  if (music.song === song) return;
+  music.song = song;
+  music.step = 0;
+  music.next = ac ? ac.currentTime + 0.08 : 0;
+}
+setInterval(() => {
+  if (!ac || !music.song || !musicOn || G.mode !== "play") return;
+  if (music.next < ac.currentTime - 0.05) music.next = ac.currentTime + 0.05;
+  const sx = 60 / SONGS[music.song].bpm / 4;
+  while (music.next < ac.currentTime + 0.15) {
+    playStep(music.song, music.step, music.next);
+    music.step++;
+    music.next += sx;
+  }
+}, 30);
+
 /* ───────────── HUD helpers ───────────── */
 const popsEl = $("pops"), crossEl = $("cross"), bannerEl = $("banner");
 const tmpV = new THREE.Vector3();
@@ -213,14 +299,16 @@ function toScreen(p) {
   return { x: (tmpV.x + 1) / 2 * innerWidth, y: (1 - tmpV.y) / 2 * innerHeight, behind: tmpV.z > 1 };
 }
 function pop(text, pos, cls = "") {
-  if (popsEl.childElementCount > 40) popsEl.firstChild.remove();
   const s = toScreen(pos);
-  if (s.behind) return;
+  if (!s.behind) popAt(s.x + rand(-10, 10), s.y + rand(-6, 6), text, cls);
+}
+function popAt(x, y, text, cls = "") {
+  if (popsEl.childElementCount > 40) popsEl.firstChild.remove();
   const d = document.createElement("div");
   d.className = "pop " + cls;
   d.textContent = text;
-  d.style.left = s.x + rand(-10, 10) + "px";
-  d.style.top = s.y + rand(-6, 6) + "px";
+  d.style.left = x + "px";
+  d.style.top = y + "px";
   popsEl.appendChild(d);
   setTimeout(() => d.remove(), 760);
 }
@@ -245,7 +333,10 @@ const G = {
   stageTime: 0, spawnT: 0,
   firing: false, cool: 0, side: 0,
   shake: 0, time: 0,
+  heat: 0, overheat: false, lastShot: -9, dryT: 0,
   inv: { charge: 0, screw: 0 }, lootAt: null, lootEnd: 0, droneShown: -1,
+  streak: 0, misses: 0, frozen: 0, slow: 0, alarmT: 0, runId: 0,
+  seen: new Set(), stats: {},
 };
 const meteors = [];   // shower + boss meteors + minion bolts
 const minions = [];
@@ -289,13 +380,14 @@ function updateParts(dt) {
 const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 5, 1, true).translate(0, 0.5, 0);
 const beamOuter = new THREE.MeshBasicMaterial({ color: 0x1e8bff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
 const beamInner = new THREE.MeshBasicMaterial({ color: 0xe6fbff, fog: false });
+const beamRed = new THREE.MeshBasicMaterial({ color: 0xff3b4e, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
 const UP = new THREE.Vector3(0, 1, 0);
-function beam(from, to, lv, width, life = 0.075) {
+function beam(from, to, lv, width, life = 0.075, outerMat = beamOuter) {
   const dir = to.clone().sub(from), len = dir.length();
   dir.normalize();
   const q = new THREE.Quaternion().setFromUnitVectors(UP, dir);
   const w = width ?? 0.22 + lv * 0.1;
-  const outer = new THREE.Mesh(beamGeo, beamOuter), inner = new THREE.Mesh(beamGeo, beamInner);
+  const outer = new THREE.Mesh(beamGeo, outerMat), inner = new THREE.Mesh(beamGeo, beamInner);
   for (const [m, r] of [[outer, w], [inner, w * 0.38]]) {
     m.position.copy(from);
     m.quaternion.copy(q);
@@ -321,14 +413,14 @@ function flashLight(pos, power) {
 
 /* ───────────── meteors ───────────── */
 function pickType() {
-  const M = CFG.meteors, total = M.normal.weight + M.silver.weight + M.gold.weight;
-  let r = Math.random() * total;
-  for (const k of ["normal", "silver", "gold"]) { if ((r -= M[k].weight) < 0) return k; }
+  const M = CFG.meteors, si = stageIdx();
+  const types = Object.keys(M).filter((k) => (M[k].from || 0) <= si && M[k].weight > 0);
+  let r = Math.random() * types.reduce((a, k) => a + M[k].weight, 0);
+  for (const k of types) { if ((r -= M[k].weight) < 0) return k; }
   return "normal";
 }
-function addMeteor({ type, pos, target, speed, hp, damage, points, size, mat, shards, bolt = false }) {
-  const geo = bolt ? boltGeo : pick(ROCKS);
-  const mesh = new THREE.Mesh(geo, mat);
+function addMeteor({ type, pos, target, speed, hp, damage, points, size, mat, shards, bolt = false, geo = null }) {
+  const mesh = new THREE.Mesh(geo || (bolt ? boltGeo : pick(ROCKS)), mat);
   mesh.position.copy(pos);
   mesh.scale.setScalar(size);
   mesh.rotation.set(rand(0, 6), rand(0, 6), rand(0, 6));
@@ -338,33 +430,97 @@ function addMeteor({ type, pos, target, speed, hp, damage, points, size, mat, sh
   meteors.push(m);
   return m;
 }
+const stageHp = (st, type) => st.hp[type] ?? st.hp.normal * (CFG.meteors[type].hpMul || 1);
+const stageDmg = (st, type) => st.damage[type] ?? st.damage.normal * (CFG.meteors[type].damageMul || 1);
+const INTRO = {
+  explosive: "EXPLOSIVE METEORS<small>SHOOT ONE NEAR OTHERS FOR A CHAIN BLAST</small>",
+  ice: "ICE METEORS<small>IF ONE HITS YOU, YOUR GUN SLOWS DOWN</small>",
+  armored: "ARMORED METEORS<small>ONLY THE GLOWING WEAK SPOT CRACKS THEM</small>",
+};
 function spawnShowerMeteor() {
   const st = stage(), type = pickType(), def = CFG.meteors[type];
   const pos = new THREE.Vector3(rand(-95, 95), rand(-60, 60), -280);
   const target = new THREE.Vector3(rand(-7, 7), rand(-4.5, 4.5), 2);
   const ramp = 1 + Math.min(0.3, G.stageTime / 300);
-  addMeteor({
+  const m = addMeteor({
     type, pos, target,
-    speed: st.speed * ramp * rand(0.85, 1.2),
-    hp: def.hp * st.hpMul, damage: st.damage[type], points: def.points,
-    size: def.size * rand(0.8, 1.25), mat: METEOR_LOOK[type](), shards: SHARD[type],
+    speed: st.speed * ramp * rand(0.85, 1.2) * (def.speedMul || 1),
+    hp: Math.round(stageHp(st, type)), damage: Math.round(stageDmg(st, type)), points: def.points,
+    size: def.size * rand(0.8, 1.25), mat: METEOR_LOOK[type](), shards: SHARD[type], geo: type === "ice" ? crystalGeo : null,
   });
+  if (type === "armored") {
+    // the weak spot sits on the side facing you at first, then slowly rotates away and back
+    m.spin.multiplyScalar(0.35);
+    m.weak = new THREE.Mesh(weakGeo, basic(0x00e1ff));
+    m.weak.position.set(0, 0, 1.08);
+    m.mesh.add(m.weak);
+    m.mesh.rotation.set(rand(-0.6, 0.6), rand(-0.6, 0.6), rand(0, 6));
+  }
+  if (INTRO[type] && !G.seen.has(type)) { G.seen.add(type); banner(INTRO[type], "good", 2.6); }
 }
 const boltGeo = new THREE.OctahedronGeometry(1, 0);
-function destroyMeteor(i, byPlayer) {
+function destroyMeteor(i, byPlayer, cleanup) {
   const m = meteors[i];
   scene.remove(m.mesh);
   meteors.splice(i, 1);
   if (!byPlayer) return;
   const p = m.mesh.position;
-  burst(p, m.shards, m.bolt ? 6 : 12 + (m.type === "gold" ? 10 : 0), 18 + m.r * 4, m.r * 0.38, 0.6);
-  flashLight(p, m.type === "gold" ? 60 : 30);
-  sfx.boom(m.bolt ? 0.3 : m.r / 3.4 * (m.type === "gold" ? 1.4 : 1));
+  const big = m.type === "gold" || m.type === "explosive";
+  burst(p, m.shards, m.bolt ? 6 : 12 + (big ? 10 : 0), 18 + m.r * 4, m.r * 0.38, 0.6);
+  flashLight(p, big ? 60 : 30);
+  sfx.boom(m.bolt ? 0.3 : m.r / 3.4 * (big ? 1.4 : 1));
+  if (cleanup) return;
   if (m.points) {
-    addScore(m.points);
-    pop("+" + m.points, p, "pts " + (m.type === "silver" ? "silver" : m.type === "gold" ? "gold" : ""));
+    const mult = comboMult(), pts = m.points * mult;
+    addScore(pts);
+    pop("+" + pts, p, "pts " + (m.type === "silver" ? "silver" : m.type === "gold" ? "gold" : ""));
   }
-  if (m.type === "gold") G.shake = Math.max(G.shake, 0.25);
+  if (!m.bolt && m.type !== "boss") G.stats.meteors++;
+  if (m.type === "silver") G.stats.silver++;
+  if (m.type === "gold") { G.stats.gold++; G.shake = Math.max(G.shake, 0.25); }
+  if (m.type === "explosive") explode(p.clone());
+}
+const fx = [];
+function shockwave(pos, radius, color, life = 0.35) {
+  const mesh = new THREE.Mesh(shockGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, wireframe: true }));
+  mesh.position.copy(pos);
+  mesh.scale.setScalar(0.1);
+  scene.add(mesh);
+  fx.push({ mesh, life, max: life, radius });
+}
+function updateFx(dt) {
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const f = fx[i];
+    f.life -= dt;
+    if (f.life <= 0) { scene.remove(f.mesh); f.mesh.material.dispose(); fx.splice(i, 1); continue; }
+    const k = 1 - f.life / f.max;
+    f.mesh.scale.setScalar(f.radius * k);
+    f.mesh.material.opacity = 0.6 * (1 - k);
+  }
+}
+function explode(pos) {
+  const R = CFG.meteors.explosive.blast;
+  shockwave(pos, R, 0xff7a2a);
+  burst(pos, [0xff5a1f, 0xffc93a, 0xffffff], 24, 40, 1.1, 0.8);
+  flashLight(pos, 160);
+  sfx.boom(1.8);
+  G.shake = Math.max(G.shake, 0.45);
+  const victims = meteors.filter((o) => o.mesh.position.distanceTo(pos) < R + o.r);
+  if (victims.length) pop("CHAIN ×" + victims.length, pos, "core");
+  for (const o of victims) {
+    const j = meteors.indexOf(o);
+    if (j >= 0) { G.stats.chains++; destroyMeteor(j, true); }
+  }
+  for (let j = minions.length - 1; j >= 0; j--) {
+    if (minions[j].sau.root.position.distanceTo(pos) < R + 3) hitMinion(j, laser().body * 3, minions[j].sau.root.position.clone());
+  }
+}
+function freeze() {
+  const I = CFG.meteors.ice;
+  G.frozen = I.freeze;
+  document.body.classList.add("frozen");
+  popAt(innerWidth / 2, innerHeight * 0.62, "FROZEN! GUN SLOWED", "lost");
+  tone("sine", 2400, 500, 0.5, 0.08);
 }
 function updateMeteors(dt) {
   for (let i = meteors.length - 1; i >= 0; i--) {
@@ -376,7 +532,9 @@ function updateMeteors(dt) {
       m.flash -= dt;
       mesh.material.emissive?.setHex(m.flash > 0 ? 0x8fb4ff : m.baseEmissive ?? 0x000000);
     }
-    if (m.type === "gold" || m.type === "silver" || m.bolt) {
+    if (m.type === "explosive") mesh.material.emissiveIntensity = 0.45 + Math.sin(G.time * 9 + i) * 0.35;
+    if (m.weak) m.weak.scale.setScalar(1 + Math.sin(G.time * 8) * 0.18);
+    if (m.type === "gold" || m.type === "silver" || m.type === "ice" || m.bolt) {
       m.trail -= dt;
       if (m.trail <= 0) { m.trail = 0.05; burst(mesh.position, m.shards, 1, 2, m.r * (m.bolt ? 0.35 : 0.22), 0.35); }
     }
@@ -384,6 +542,9 @@ function updateMeteors(dt) {
       scene.remove(mesh);
       meteors.splice(i, 1);
       hurt(m.damage);
+      if (m.type === "ice") freeze();
+      if (m.type === "explosive") { G.shake = 0.9; burst(camera.position.clone().add(new THREE.Vector3(0, 0, -5)), SHARD.explosive, 20, 14, 0.4, 0.6); }
+      if (G.mode !== "play") return;
     }
   }
 }
@@ -434,12 +595,20 @@ function startBoss(idx) {
   sau.root.add(shield);
   boss = {
     idx, cfg, sau, shield,
-    hp: cfg.hp, max: cfg.hp,
+    hp: Math.round(cfg.hp), max: Math.round(cfg.hp),
     state: "enter", t: 0, phaseT: 0,
+    swarmT: cfg.swarm ? cfg.swarm.every * 0.6 : 0, beamT: cfg.beam ? cfg.beam.every * 0.7 : 0, interrupt: 0, orb: null,
     target: new THREE.Vector3(0, 6, -105),
     dodgeT: 0, shotT: 1, waves: [...(cfg.minionWaves || [])],
     vel: new THREE.Vector3(), hitFlash: 0, dieT: 0,
   };
+  if (cfg.beam) {
+    boss.orb = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, fog: false }));
+    boss.orb.position.y = 1.2 * 1.3 + 2.5;
+    boss.orb.visible = false;
+    sau.spin.add(boss.orb);
+  }
+  playMusic("boss");
   const bossEl = $("boss");
   bossEl.hidden = false;
   bossEl.style.setProperty("--bc", "#" + cfg.color.toString(16).padStart(6, "0"));
@@ -467,9 +636,10 @@ function spawnMinions() {
     const sau = makeSaucer(boss.cfg.color, 0.24);
     sau.root.position.copy(boss.sau.root.position);
     scene.add(sau.root);
-    minions.push({ sau, hp: mc.hp, max: mc.hp, a: (i / mc.count) * Math.PI * 2, ph: rand(0, 6), fireT: rand(1, mc.fireEvery * 1.4), flash: 0 });
+    minions.push({ sau, hp: Math.round(mc.hp), max: mc.hp, a: (i / mc.count) * Math.PI * 2, ph: rand(0, 6), fireT: rand(1, mc.fireEvery * 1.4), flash: 0 });
   }
   boss.shield.visible = true;
+  if (boss.orb) boss.orb.visible = false;
   boss.state = "minions";
   setPhase("SHIELD UP · DESTROY THE MINIONS", false);
   sfx.shield();
@@ -482,14 +652,14 @@ function launchBossMeteor() {
   const from = boss.sau.root.position.clone().add(new THREE.Vector3(rand(-6, 6), -2, 4));
   addMeteor({
     type: "boss", pos: from, target: new THREE.Vector3(rand(-6, 6), rand(-4, 4), 2),
-    speed: mc.speed * rand(0.9, 1.15), hp: mc.hp, damage: mc.damage, points: CFG.bossPoints.meteor,
+    speed: mc.speed * rand(0.9, 1.15), hp: Math.round(mc.hp), damage: Math.round(mc.damage), points: CFG.bossPoints.meteor,
     size: rand(2.2, 3), mat, shards: [color, 0xffffff, 0x27324f],
   });
 }
 function fireBolt(from, mc) {
   const m = addMeteor({
     type: "bolt", pos: from.clone(), target: new THREE.Vector3(rand(-3, 3), rand(-2, 2), 2),
-    speed: mc.boltSpeed, hp: 1, damage: mc.damage, points: 0, size: 0.9,
+    speed: mc.boltSpeed, hp: 1, damage: Math.round(mc.damage), points: 0, size: 0.9,
     mat: basic(boss.cfg.color), shards: [boss.cfg.color, 0xffffff], bolt: true,
   });
   m.spin.set(6, 6, 0);
@@ -534,19 +704,48 @@ function updateBoss(dt) {
     }
     return;
   }
+  if (b.state === "charging") { updateCharging(b, dt); return; }
   b.dodgeT -= dt;
   if (b.dodgeT <= 0) {
     const [lo, hi] = cfg.dodge.every;
     b.dodgeT = rand(lo, hi) * (b.state === "grace" ? 2.2 : 1);
-    b.target.set(rand(-38, 38), rand(-14, 20), rand(-110, -88));
+    const [rx, ry] = cfg.dodge.range || [38, 17];
+    const spot = () => new THREE.Vector3(rand(-rx, rx), rand(-ry * 0.8, ry * 1.2), rand(-110, -88));
+    if (cfg.dodge.evade && b.state !== "grace") {
+      // calculated: look at where the crosshair points at the saucer's depth and pick the spot farthest from it
+      ndc.set((mouse.x / innerWidth) * 2 - 1, -(mouse.y / innerHeight) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const r = raycaster.ray, t = (root.position.z - r.origin.z) / r.direction.z;
+      const aim = r.origin.clone().addScaledVector(r.direction, t);
+      let best = null, bestD = -1;
+      for (let k = 0; k < 6; k++) {
+        const c = spot();
+        const d = Math.hypot(c.x - aim.x, c.y - aim.y) - c.distanceTo(root.position) * 0.25; // prefer far from aim, not too far to travel
+        if (d > bestD) { bestD = d; best = c; }
+      }
+      b.target.copy(best);
+    } else b.target.copy(spot());
     if (b.state === "grace") b.target.multiply(new THREE.Vector3(0.4, 0.4, 1));
   }
   const speed = cfg.dodge.speed * (b.state === "grace" ? 0.35 : 1);
+  if (cfg.dodge.evade && b.state !== "grace") {
+    // swerve: if the crosshair is closing in on the saucer, pick a new escape spot early
+    const s = toScreen(root.position);
+    const near = Math.hypot(s.x - mouse.x, s.y - mouse.y) < Math.min(innerWidth, innerHeight) * 0.09;
+    if (near && b.t - (b.swerveAt || 0) > 0.45) { b.swerveAt = b.t; b.dodgeT = 0; }
+  }
   const desired = b.target.clone().sub(root.position);
   const dist = desired.length();
-  desired.normalize().multiplyScalar(Math.min(speed, dist * 3));
-  b.vel.lerp(desired, 1 - Math.exp(-dt * 6));
+  // keep cruising instead of braking to a stop at each spot (a parked saucer is an easy target)
+  desired.normalize().multiplyScalar(cfg.dodge.evade ? Math.max(speed * 0.55, Math.min(speed, dist * 3)) : Math.min(speed, dist * 3));
+  b.vel.lerp(desired, 1 - Math.exp(-dt * (cfg.dodge.snap || 6)));
   root.position.addScaledVector(b.vel, dt);
+  const wv = cfg.dodge.weave && b.state !== "grace" ? cfg.dodge.weave : 0;
+  if (wv) {
+    // smooth figure-8 drift layered on top, so it never sits still
+    root.position.x += Math.cos(b.t * 1.3) * 1.3 * wv * dt;
+    root.position.y += Math.cos(b.t * 2.1) * 2.1 * wv * 0.5 * dt;
+  }
   b.sau.tilt.rotation.z = -b.vel.x * 0.012;
   b.sau.tilt.rotation.x = 0.42 + b.vel.y * 0.01;
 
@@ -554,7 +753,7 @@ function updateBoss(dt) {
   b.shotT -= dt;
   if (b.state === "minions") {
     if (b.shotT <= 0) { b.shotT = cfg.barrage.every * 2.4; launchBossMeteor(); }
-    if (!minions.length) {
+    if (!minions.some((m) => !m.dive)) {
       b.shield.visible = false;
       b.state = "barrage";
       b.phaseT = 0;
@@ -564,6 +763,8 @@ function updateBoss(dt) {
     }
   } else if (b.state === "barrage") {
     if (b.shotT <= 0) { b.shotT = cfg.barrage.every * rand(0.8, 1.2); launchBossMeteor(); }
+    if (cfg.swarm && (b.swarmT -= dt) <= 0) { b.swarmT = cfg.swarm.every; spawnSwarm(); }
+    if (cfg.beam && (b.beamT -= dt) <= 0) { b.beamT = cfg.beam.every; startCharging(b); return; }
     if (b.phaseT >= cfg.barrage.duration) {
       b.state = "grace";
       b.phaseT = 0;
@@ -581,25 +782,118 @@ function updateBoss(dt) {
 function updateMinions(dt) {
   if (!boss) return;
   const mc = boss.cfg.minions;
-  minions.forEach((m, i) => {
+  for (let i = minions.length - 1; i >= 0; i--) {
+    const m = minions[i], p = m.sau.root.position;
+    m.sau.spin.rotation.y += dt * (m.dive ? 9 : 4);
+    m.flash -= dt;
+    m.sau.domeMat.emissiveIntensity = m.flash > 0 ? 3 : m.dive ? 1.6 : 0.7;
+    if (m.dive) {
+      m.t += dt;
+      if (m.phase === "circle") {
+        const bp = boss.sau.root.position, a = m.a + G.time * 3, k = 1 - Math.exp(-dt * 5);
+        p.x += (bp.x + Math.cos(a) * 16 - p.x) * k;
+        p.y += (bp.y + Math.sin(a) * 9 - p.y) * k;
+        p.z += (bp.z + 14 - p.z) * k;
+        if (m.t >= boss.cfg.swarm.circle) {
+          m.phase = "dive";
+          m.vel.set(rand(-4, 4), rand(-2.5, 2.5), 2).sub(p).normalize().multiplyScalar(m.speed);
+          tone("square", 900, 200, 0.25, 0.04);
+        }
+      } else {
+        p.addScaledVector(m.vel, dt);
+        if (Math.random() < dt * 30) burst(p, [boss.cfg.color, 0xffffff], 1, 2, 0.4, 0.3);
+        if (p.z > -1.5) {
+          scene.remove(m.sau.root);
+          minions.splice(i, 1);
+          hurt(m.damage);
+          if (G.mode !== "play" || !boss) return;
+        }
+      }
+      continue;
+    }
     m.a += dt * 0.45;
     m.ph += dt;
     const tx = Math.cos(m.a) * 34 + Math.sin(m.ph * 1.3) * 6;
     const ty = Math.sin(m.a) * 18 + Math.cos(m.ph * 1.7) * 4;
     const tz = -62 + Math.sin(m.ph + i) * 8;
-    const p = m.sau.root.position;
     p.x += (tx - p.x) * (1 - Math.exp(-dt * 2.2));
     p.y += (ty - p.y) * (1 - Math.exp(-dt * 2.2));
     p.z += (tz - p.z) * (1 - Math.exp(-dt * 2.2));
-    m.sau.spin.rotation.y += dt * 4;
-    m.flash -= dt;
-    m.sau.domeMat.emissiveIntensity = m.flash > 0 ? 3 : 0.7;
     m.fireT -= dt;
     if (m.fireT <= 0 && boss.state !== "dying") {
       m.fireT = mc.fireEvery * rand(0.7, 1.3);
       fireBolt(p, mc);
     }
-  });
+  }
+}
+/* Green Mothership: swarm of divers */
+function spawnSwarm() {
+  const S = boss.cfg.swarm;
+  for (let i = 0; i < S.count; i++) {
+    const sau = makeSaucer(boss.cfg.color, 0.2);
+    sau.root.position.copy(boss.sau.root.position);
+    scene.add(sau.root);
+    minions.push({
+      sau, hp: Math.round(S.hp), max: S.hp, dive: true, phase: "circle", t: -i * 0.3, a: (i / S.count) * Math.PI * 2,
+      ph: 0, fireT: Infinity, flash: 0, damage: Math.round(S.damage), speed: S.speed, vel: new THREE.Vector3(),
+    });
+  }
+  banner("SWARM INCOMING<small>SHOOT THEM BEFORE THEY DIVE</small>", "warn", 2, boss.cfg.color);
+  tone("sawtooth", 300, 900, 0.4, 0.08);
+}
+/* Blue Overlord: charging laser */
+function chargePhaseText(b) {
+  const k = Math.min(1, b.interrupt / b.cfg.beam.interrupt);
+  setPhase(`CHARGING LASER · HIT THE CORE! ${Math.round(k * 100)}% STOPPED`, true);
+}
+function startCharging(b) {
+  b.state = "charging";
+  b.phaseT = 0;
+  b.interrupt = 0;
+  b.aimT = 0;
+  b.orb.visible = true;
+  banner("CHARGING LASER<small>HIT THE CORE TO STOP IT</small>", "warn", 2, b.cfg.color);
+  tone("sawtooth", 120, 600, 1.2, 0.1);
+  chargePhaseText(b);
+}
+function updateCharging(b, dt) {
+  const B = b.cfg.beam, root = b.sau.root;
+  b.vel.multiplyScalar(Math.exp(-dt * 4));
+  root.position.addScaledVector(b.vel, dt);
+  const k = Math.min(1, b.phaseT / B.charge);
+  b.orb.scale.setScalar(1 + k * 4 + Math.sin(b.t * 30) * 0.3);
+  b.orb.material.color.setHex(k > 0.7 && Math.sin(b.t * 40) > 0 ? 0xff3b4e : 0xffffff);
+  b.sau.domeMat.emissiveIntensity = 2 + k * 3;
+  b.aimT -= dt;
+  const from = b.orb.getWorldPosition(new THREE.Vector3());
+  if (b.aimT <= 0) {
+    b.aimT = 0.12 - k * 0.07;
+    beam(from, camera.position.clone().add(new THREE.Vector3(0, -0.6, -0.6)), 0, 0.05 + k * 0.15, 0.06, beamRed);
+    tone("square", 300 + k * 900, 300 + k * 900, 0.05, 0.03);
+  }
+  if (b.interrupt >= B.interrupt) {
+    b.orb.visible = false;
+    shockwave(from, 18, 0x2ad8ff, 0.4);
+    burst(from, [0x2ad8ff, 0xffffff], 30, 40, 1, 0.8);
+    flashLight(from, 160);
+    banner("LASER STOPPED<small>IT'S STUNNED · HIT IT!</small>", "good", 1.8);
+    sfx.shield();
+    b.state = "grace";
+    b.phaseT = 0;
+    setPhase("STUNNED · HIT THE CORE!", true);
+  } else if (b.phaseT >= B.charge) {
+    b.orb.visible = false;
+    beam(from, camera.position.clone().add(new THREE.Vector3(0, -0.8, -0.8)), 2, 3.2, 0.5, beamRed);
+    const fw = $("flashw");
+    fw.classList.remove("on");
+    void fw.offsetWidth;
+    fw.classList.add("on");
+    sfx.charge();
+    b.state = "barrage";
+    b.phaseT = 0;
+    setPhase("INCOMING FIRE · SHOOT THE METEORS", false);
+    hurt(Math.round(B.damage));
+  }
 }
 function killMinion(i) {
   const m = minions[i], p = m.sau.root.position;
@@ -609,7 +903,8 @@ function killMinion(i) {
   scene.remove(m.sau.root);
   minions.splice(i, 1);
   if (CFG.bossPoints.minion) addScore(CFG.bossPoints.minion);
-  pop(minions.length ? minions.length + " LEFT" : "ALL DOWN", p, "core");
+  const left = minions.filter((o) => !o.dive).length;
+  pop(m.dive ? "DIVER DOWN" : left ? left + " LEFT" : "ALL DOWN", p, "core");
 }
 function bossDefeated() {
   const b = boss, cfg = b.cfg;
@@ -620,7 +915,8 @@ function bossDefeated() {
   G.shake = 1;
   scene.remove(b.sau.root);
   boss = null;
-  for (let i = meteors.length - 1; i >= 0; i--) if (meteors[i].type === "boss" || meteors[i].bolt) destroyMeteor(i, true);
+  for (let i = meteors.length - 1; i >= 0; i--) if (meteors[i].type === "boss" || meteors[i].bolt) destroyMeteor(i, true, true);
+  playMusic("shower");
   minions.splice(0).forEach((m) => scene.remove(m.sau.root));
   $("boss").hidden = true;
   if (CFG.bossPoints.kill) addScore(CFG.bossPoints.kill);
@@ -693,6 +989,7 @@ function shoot() {
     }
   }
 
+  G.stats.shots++;
   const end = hit ? ro.clone().addScaledVector(rd, best) : ro.clone().addScaledVector(rd, 400);
   const c = cannons[G.side];
   G.side ^= 1;
@@ -705,29 +1002,56 @@ function shoot() {
   crossEl.classList.add("fire");
   setTimeout(() => crossEl.classList.remove("fire"), 60);
 
-  if (!hit) return;
+  if (!hit) { comboMiss(); return; }
+  G.stats.hits++;
   burst(end, [0xbff4ff, 0x1e8bff], 3, 10, 0.35, 0.25);
   crossEl.classList.remove("hit", "core");
   void crossEl.offsetWidth;
 
-  if (hit.kind === "loot") { collectLoot(hit.i); crossEl.classList.add("core"); return; }
-  if (hit.kind === "meteor") { hitMeteor(hit.i, L.body, end); crossEl.classList.add("hit"); }
-  else if (hit.kind === "minion") { hitMinion(hit.i, L.body, end); crossEl.classList.add("hit"); }
+  if (hit.kind === "loot") { collectLoot(hit.i); crossEl.classList.add("core"); comboHit(); return; }
+  if (hit.kind === "meteor") {
+    const m = meteors[hit.i];
+    let dmg = L.body, tag = "";
+    if (m.weak) {
+      const A = CFG.meteors.armored;
+      if (weakSpotHit(m, ro, rd)) { dmg = Math.round(dmg * A.weakMul); tag = "weak"; }
+      else { dmg = Math.max(1, Math.round(dmg * A.armor)); tag = "armor"; }
+    }
+    hitMeteor(hit.i, dmg, end, false, tag);
+    crossEl.classList.add(tag === "weak" ? "core" : "hit");
+    comboHit();
+  } else if (hit.kind === "minion") { hitMinion(hit.i, L.body, end); crossEl.classList.add("hit"); comboHit(); }
   else if (hit.kind === "shield") { pop("SHIELD", end, "blk"); sfx.block(); }
   else {
     const core = hit.kind === "core";
+    if (core) G.stats.cores++;
     damageBoss(core ? L.core : L.body, core ? "core" : "", end);
     crossEl.classList.add(core ? "core" : "hit");
+    comboHit();
   }
 }
-function hitMeteor(i, dmg, at, quiet) {
+const weakTmp = new THREE.Vector3(), weakTmp2 = new THREE.Vector3();
+function weakSpotHit(m, ro, rd) {
+  const w = m.weak.getWorldPosition(weakTmp), c = m.mesh.position;
+  // the weak spot has to face you...
+  if ((w.x - c.x) * (ro.x - c.x) + (w.y - c.y) * (ro.y - c.y) + (w.z - c.z) * (ro.z - c.z) <= 0) return false;
+  // ...and the shot has to land close to it
+  weakTmp2.copy(w).sub(ro);
+  weakTmp2.addScaledVector(rd, -weakTmp2.dot(rd));
+  return weakTmp2.length() < m.r * 0.6;
+}
+function hitMeteor(i, dmg, at, quiet, tag) {
   const m = meteors[i];
   m.hp -= dmg;
   m.flash = 0.06;
   if (m.mesh.material.emissive && !m.bolt) m.mesh.material.emissive.setHex(0x8fb4ff);
   m.vel.multiplyScalar(0.94);
   if (m.hp <= 0) destroyMeteor(i, true);
-  else if (!quiet) { pop(String(dmg), at, ""); sfx.tick(); }
+  else if (!quiet) {
+    if (tag === "weak") { pop(dmg + " WEAK SPOT", at, "core"); sfx.core(); }
+    else if (tag === "armor") { pop(dmg + " ARMOR", at, "blk"); sfx.block(); }
+    else { pop(String(dmg), at, ""); sfx.tick(); }
+  }
 }
 function hitMinion(i, dmg, at, quiet) {
   const m = minions[i];
@@ -740,6 +1064,7 @@ function damageBoss(dmg, kind, at) {
   if (!boss || boss.state === "dying") return;
   boss.hp -= dmg;
   boss.hitFlash = 0.05;
+  if (boss.state === "charging" && (kind === "core" || kind === "charge")) { boss.interrupt += dmg; chargePhaseText(boss); }
   pop(kind === "core" ? dmg + " CORE" : kind === "charge" ? dmg + "!" : String(dmg), at, kind ? "core" : "");
   kind === "core" ? sfx.core() : sfx.tick();
   setBossBar();
@@ -747,6 +1072,8 @@ function damageBoss(dmg, kind, at) {
     boss.state = "dying";
     boss.dieT = 2.2;
     boss.shield.visible = false;
+    if (boss.orb) boss.orb.visible = false;
+    G.slow = 1.3;
     setPhase("CRITICAL DAMAGE", true);
     for (const m of minions) { burst(m.sau.root.position, [boss.cfg.color, 0xffffff], 12, 24, 0.7); scene.remove(m.sau.root); }
     minions.length = 0;
@@ -912,7 +1239,7 @@ function updateDrones(dt) {
     const dmg = roundIdx(D.damage);
     const from = d.g.getWorldPosition(new THREE.Vector3());
     let at;
-    if (kind === "meteor") { at = meteors[tgt].mesh.position.clone(); hitMeteor(tgt, dmg, at, true); }
+    if (kind === "meteor") { const mm = meteors[tgt]; at = mm.mesh.position.clone(); hitMeteor(tgt, mm.weak ? Math.max(1, Math.round(dmg * CFG.meteors.armored.armor)) : dmg, at, true); }
     else if (kind === "minion") { at = minions[tgt].sau.root.position.clone(); hitMinion(tgt, dmg, at, true); }
     else { at = boss.sau.dome.getWorldPosition(new THREE.Vector3()); damageBoss(dmg, "", at); }
     beam(from, at, 0, 0.1, 0.06);
@@ -937,6 +1264,88 @@ function setInv(flash) {
   $("slot-charge").title = "Mega charge: " + roundIdx(LC.charge.damage) + " damage";
 }
 
+/* ───────────── overheating ───────────── */
+const HEAT = CFG.laser.heat;
+const stripeCool = new THREE.Color(0x00e1ff), stripeHot = new THREE.Color(0xff3b4e);
+function tryShoot() {
+  G.cool = 1 / (CFG.laser.fireRate * (G.frozen > 0 ? CFG.meteors.ice.freezeRate : 1));
+  if (G.overheat) {
+    // dry click, so you can hear the gun is locked
+    if (G.time - G.dryT > 0.25) { G.dryT = G.time; tone("square", 180, 120, 0.05, 0.05); }
+    return;
+  }
+  shoot();
+  G.lastShot = G.time;
+  G.heat += laser().heatPerShot ?? HEAT.perShot;
+  if (G.heat >= 100) {
+    G.heat = 100;
+    G.overheat = true;
+    G.firing = false;
+    noise(0.6, 0.3, 6000, 400);
+    tone("sawtooth", 400, 90, 0.4, 0.12);
+  }
+  setHeat();
+}
+function updateHeat(dt) {
+  if (G.overheat) {
+    G.heat -= HEAT.lockedCool * dt;
+    if (G.heat <= HEAT.unlockAt) {
+      G.overheat = false;
+      [988, 1318].forEach((f, i) => tone("square", f, f, 0.06, 0.05, i * 0.06));
+    }
+  } else if (G.time - G.lastShot > HEAT.coolDelay) G.heat -= HEAT.cool * dt;
+  G.heat = Math.max(0, G.heat);
+  setHeat();
+}
+function setHeat() {
+  $("heat").hidden = laser().heatPerShot === 0;
+  const f = G.heat / 100;
+  $("heat-fill").style.width = f * 100 + "%";
+  $("cross-heat").style.width = f * 100 + "%";
+  const hot = f > 0.7 && !G.overheat;
+  $("heat").classList.toggle("hot", hot);
+  $("heat").classList.toggle("over", G.overheat);
+  crossEl.classList.toggle("warm", f > 0.05);
+  crossEl.classList.toggle("hot", hot);
+  crossEl.classList.toggle("over", G.overheat);
+  stripeMat.color.copy(stripeCool).lerp(stripeHot, G.overheat ? 1 : f * f);
+}
+
+/* ───────────── combo ───────────── */
+const CB = CFG.combo;
+const comboMult = () => Math.min(CB.max, 1 + Math.floor(G.streak / CB.every));
+function comboHit() {
+  const before = comboMult();
+  G.streak++;
+  G.misses = 0;
+  const after = comboMult();
+  if (after > before) {
+    popAt(mouse.x, mouse.y - 46, "COMBO ×" + after, "combo");
+    [660, 880, 1100].slice(0, after - 1).forEach((f, i) => tone("square", f * (after / 2), f * (after / 2), 0.07, 0.05, i * 0.05));
+  }
+  G.stats.bestStreak = Math.max(G.stats.bestStreak, G.streak);
+  G.stats.bestCombo = Math.max(G.stats.bestCombo, after);
+  setCombo(after > before);
+}
+function comboMiss() {
+  G.misses++;
+  if (G.misses > CB.forgive) comboReset();
+}
+function comboReset() {
+  if (G.streak >= CB.every) { popAt(mouse.x, mouse.y - 46, "COMBO LOST", "lost"); tone("triangle", 400, 150, 0.25, 0.07); }
+  G.streak = 0;
+  G.misses = 0;
+  setCombo();
+}
+function setCombo(up) {
+  const x = comboMult(), el = $("combo");
+  $("combo-x").textContent = "×" + x;
+  $("combo-fill").style.width = (x >= CB.max ? 100 : ((G.streak % CB.every) / CB.every) * 100) + "%";
+  el.classList.toggle("on", G.streak > 0);
+  el.classList.toggle("max", x >= CB.max);
+  if (up) { el.classList.remove("up"); void el.offsetWidth; el.classList.add("up"); }
+}
+
 /* ───────────── score / damage / HUD ───────────── */
 function addScore(n) {
   G.score += n;
@@ -949,7 +1358,9 @@ function addScore(n) {
   setNext();
 }
 function hurt(dmg) {
+  if (G.mode !== "play") return;
   G.hp -= dmg;
+  comboReset();
   G.shake = Math.max(G.shake, 0.55);
   const h = $("hurt");
   h.classList.remove("on");
@@ -970,6 +1381,7 @@ function setHP() {
 }
 function setLaser(flash) {
   const L = laser();
+  if (L.heatPerShot === 0) { G.heat = 0; G.overheat = false; setHeat(); }
   $("laser").textContent = L.name;
   $("laser-dmg").textContent = L.body + " / " + L.core + " CORE";
   if (flash) {
@@ -991,6 +1403,7 @@ function clearWorld() {
   parts.splice(0).forEach((p) => scene.remove(p.mesh));
   beams.splice(0).forEach((b) => scene.remove(b.outer, b.inner));
   loot.splice(0).forEach((l) => scene.remove(l.g));
+  fx.splice(0).forEach((f) => scene.remove(f.mesh));
   drones.splice(0).forEach((d) => camera.remove(d.g));
   if (boss) scene.remove(boss.sau.root);
   boss = null;
@@ -1015,10 +1428,25 @@ function newGame() {
   setLaser(false);
   setNext();
   G.inv = { charge: 0, screw: 0 };
+  G.streak = 0;
+  G.misses = 0;
+  G.frozen = 0;
+  G.slow = 0;
+  G.alarmT = 0;
+  G.runId = Date.now();
+  G.seen = new Set();
+  G.stats = { shots: 0, hits: 0, cores: 0, meteors: 0, silver: 0, gold: 0, chains: 0, bestCombo: 1, bestStreak: 0, time: 0 };
+  document.body.classList.remove("frozen", "lowhp");
+  setCombo();
+  G.heat = 0;
+  G.overheat = false;
+  setHeat();
   setInv();
   rollLoot();
   show(null);
   G.mode = "play";
+  music.song = null;
+  playMusic("shower");
   document.body.classList.add("playing", "ingame");
   banner(G.beaten ? `STAGE ${G.beaten + 1}` : "SHIELDS UP<small>DON'T LET THEM THROUGH</small>", "good", 2);
 }
@@ -1047,17 +1475,42 @@ function saveBest() {
   if (isBest && G.score > 0) store.set("meteor", { v: G.score });
   return isBest && G.score > 0;
 }
+function saveTop() {
+  let top = (store.get("meteor-top") || []).filter((e) => e.id !== G.runId);
+  if (G.score <= 0) return -1;
+  const entry = { id: G.runId, s: G.score, b: Math.min(G.beaten, CFG.bosses.length) };
+  top.push(entry);
+  top.sort((a, b) => b.s - a.s);
+  top = top.slice(0, 5);
+  store.set("meteor-top", top);
+  return top.indexOf(entry);
+}
+function renderEnd(rank) {
+  const s = G.stats, acc = s.shots ? Math.round((s.hits / s.shots) * 100) : 0;
+  const t = Math.round(s.time), clock = Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0");
+  const rows = [["ACCURACY", acc + "%"], ["METEORS", fmt(s.meteors)], ["CORE HITS", fmt(s.cores)], ["BEST COMBO", "×" + s.bestCombo],
+    ["GOLD", s.gold], ["SILVER", s.silver], ["CHAIN KILLS", s.chains], ["TIME", clock]];
+  $("stats").innerHTML = rows.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join("");
+  const top = store.get("meteor-top") || [];
+  $("top").innerHTML = top.length
+    ? `<li class="head"><span>#</span><span>TOP SCORES</span><span>BOSSES</span></li>` +
+      top.map((e, i) => `<li class="${i === rank ? "me" : ""}"><span>${i + 1}</span><b>${fmt(e.s)}</b><i>${e.b}/${CFG.bosses.length}</i></li>`).join("")
+    : "";
+}
 function endScreen(kick, title, sub, canContinue) {
   G.mode = "over";
   G.firing = false;
-  document.body.classList.remove("playing");
+  music.song = null;
+  document.body.classList.remove("playing", "lowhp", "frozen");
   const isBest = saveBest();
+  const rank = saveTop();
   $("over-kick").textContent = kick;
   $("over-title").textContent = title;
   $("over-score").textContent = fmt(G.score);
   $("over-best").textContent = isBest ? "NEW BEST!" : "BEST " + fmt(G.best);
   $("over-sub").textContent = sub;
   $("endless").hidden = !canContinue;
+  renderEnd(rank);
   show("over");
   (canContinue ? $("endless") : $("again")).focus();
 }
@@ -1081,9 +1534,11 @@ $("resume").addEventListener("click", resume);
 $("pause").addEventListener("click", () => (G.mode === "paused" ? resume() : pause()));
 $("quit").addEventListener("click", () => {
   saveBest();
+  saveTop();
   clearWorld();
   G.mode = "menu";
-  document.body.classList.remove("playing", "ingame");
+  music.song = null;
+  document.body.classList.remove("playing", "ingame", "lowhp", "frozen");
   show("menu");
 });
 $("endless").addEventListener("click", () => {
@@ -1091,6 +1546,7 @@ $("endless").addEventListener("click", () => {
   rollLoot();
   show(null);
   G.mode = "play";
+  playMusic("shower");
   document.body.classList.add("playing");
   banner("ENDLESS MODE", "good", 2);
   last = performance.now();
@@ -1100,6 +1556,12 @@ function setMute() {
   if (master) master.gain.value = muted ? 0 : 0.45;
 }
 $("mute").addEventListener("click", () => { muted = !muted; store.set("meteor-mute", muted); audio(); setMute(); });
+function setMusic() {
+  $("music").classList.toggle("off", !musicOn);
+  if (musicGain) musicGain.gain.value = musicOn ? CFG.music.volume : 0;
+}
+$("music").addEventListener("click", () => { musicOn = !musicOn; store.set("meteor-music", musicOn); audio(); setMusic(); });
+setMusic();
 setMute();
 document.querySelectorAll("[data-pts]").forEach((el) => (el.textContent = CFG.meteors[el.dataset.pts].points));
 $("best").textContent = fmt(G.best);
@@ -1118,7 +1580,7 @@ canvas.addEventListener("pointerdown", (e) => {
   crossEl.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
   if (e.button === 2) { fireCharge(); return; }
   G.firing = true;
-  if (G.cool <= 0) { shoot(); G.cool = 1 / CFG.laser.fireRate; }
+  if (G.cool <= 0) tryShoot();
 });
 $("slot-charge").addEventListener("click", fireCharge);
 $("slot-screw").addEventListener("click", useScrew);
@@ -1129,6 +1591,7 @@ addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (k === "p" || k === "escape") { G.mode === "paused" ? resume() : pause(); }
   else if (k === "m") $("mute").click();
+  else if (k === "n") $("music").click();
   else if (k === "e") fireCharge();
   else if (k === "q" || k === "h") useScrew();
   else if (k === " " && G.mode === "play") { e.preventDefault(); G.firing = true; }
@@ -1144,7 +1607,10 @@ function frame(now) {
   const real = Math.min(0.05, (now - last) / 1000);
   last = now;
   const playing = G.mode === "play";
-  const dt = playing ? real : 0;
+  // slow motion when a boss goes down
+  const ts = G.slow > 0 ? 0.3 : 1;
+  if (G.slow > 0) G.slow -= real;
+  const dt = playing ? real * ts : 0;
   G.time += real;
 
   // backdrop always drifts (slower in menus)
@@ -1167,7 +1633,8 @@ function frame(now) {
   if (playing) {
     // laser
     G.cool -= dt;
-    if (G.firing && G.cool <= 0) { shoot(); G.cool = 1 / CFG.laser.fireRate; }
+    if (G.firing && G.cool <= 0) tryShoot();
+    updateHeat(dt);
     // boss check, then the shower
     const next = CFG.bosses[G.beaten];
     if (!boss && next && G.score >= next.at) startBoss(G.beaten);
@@ -1189,9 +1656,19 @@ function frame(now) {
     updateMinions(dt);
     updateLoot(dt);
     updateDrones(dt);
+    G.stats.time += dt;
+    if (G.frozen > 0 && (G.frozen -= dt) <= 0) document.body.classList.remove("frozen");
   }
-  updateParts(real);
-  updateBeams(real);
+  // low hull alarm
+  const low = playing && G.hp > 0 && G.hp / CFG.player.hp <= 0.25;
+  document.body.classList.toggle("lowhp", low);
+  if (low) {
+    G.alarmT -= real;
+    if (G.alarmT <= 0) { G.alarmT = 0.85; tone("square", 880, 880, 0.07, 0.04); tone("square", 660, 660, 0.07, 0.04, 0.12); }
+  } else G.alarmT = 0;
+  updateParts(real * ts);
+  updateBeams(real * ts);
+  updateFx(real * ts);
   boomLight.intensity *= Math.exp(-real * 12);
   cannons.forEach((c) => {
     c.position.z += (c.userData.rest - c.position.z) * (1 - Math.exp(-real * 18));
@@ -1210,4 +1687,4 @@ requestAnimationFrame(frame);
 show("menu");
 
 /* ?debug exposes internals for automated testing */
-if (qs.has("debug")) window.__ms = { G, meteors, minions, loot, drones, camera, mouse, spawnLoot, fireCharge, useScrew, get boss() { return boss; } };
+if (qs.has("debug")) window.__ms = { G, meteors, minions, loot, drones, camera, mouse, spawnLoot, fireCharge, useScrew, spawnShowerMeteor, spawnSwarm, startCharging, get boss() { return boss; } };

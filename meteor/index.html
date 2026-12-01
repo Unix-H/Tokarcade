@@ -17,12 +17,17 @@
   <div class="scan" aria-hidden="true"></div>
   <div class="hurt" id="hurt" aria-hidden="true"></div>
   <div class="flashw" id="flashw" aria-hidden="true"></div>
+  <div class="frost" aria-hidden="true"></div>
+  <div class="alarm" aria-hidden="true"></div>
   <div class="pops" id="pops" aria-hidden="true"></div>
-  <div class="cross" id="cross" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+  <div class="cross" id="cross" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b><u><s id="cross-heat"></s></u><em>OVERHEAT</em></div>
 
   <!-- HUD -->
   <header class="hud-top">
-    <div class="score"><small>SCORE</small><b id="score">0</b></div>
+    <div class="left">
+      <div class="score"><small>SCORE</small><b id="score">0</b></div>
+      <div class="combo" id="combo"><small>COMBO</small><b id="combo-x">×1</b><i><u id="combo-fill"></u></i></div>
+    </div>
     <div class="boss" id="boss" hidden>
       <div class="boss-name"><span id="boss-name">RED SAUCER</span><span id="boss-hp"></span></div>
       <div class="boss-bar"><i id="boss-fill"></i></div>
@@ -30,6 +35,7 @@
     </div>
     <div class="top-r">
       <div class="score r"><small>BEST</small><b id="best">0</b></div>
+      <button type="button" class="icon" id="music" aria-label="Toggle music">MUS</button>
       <button type="button" class="icon" id="mute" aria-label="Toggle sound">SND</button>
       <button type="button" class="icon" id="pause" aria-label="Pause">II</button>
     </div>
@@ -47,7 +53,7 @@
       </div>
       <div class="next" id="next"></div>
     </div>
-    <div class="laser"><small>LASER</small><b id="laser">MK I</b><span id="laser-dmg">100 / 150 CORE</span></div>
+    <div class="laser"><small>LASER</small><b id="laser">MK I</b><span id="laser-dmg">100 / 150 CORE</span><div class="heat" id="heat"><i id="heat-fill"></i><em>HEAT</em></div></div>
   </footer>
   <div class="banner" id="banner" aria-live="polite"></div>
 
@@ -58,14 +64,21 @@
     <h1>METEOR<br>SHOWER</h1>
     <p class="sub">Meteors are heading straight for your ship. Aim with the cursor, hold to fire, and don't let them through.</p>
     <ul class="legend">
-      <li><i class="m-normal"></i>METEOR<b data-pts="normal"></b></li>
-      <li><i class="m-silver"></i>SILVER<b data-pts="silver"></b></li>
-      <li><i class="m-gold"></i>GOLDEN<b data-pts="gold"></b></li>
+      <li><i class="m-normal"></i>METEOR<b data-pts="normal"></b><em>the basic one</em></li>
+      <li><i class="m-silver"></i>SILVER<b data-pts="silver"></b><em>fast</em></li>
+      <li><i class="m-gold"></i>GOLDEN<b data-pts="gold"></b><em>very fast</em></li>
+      <li><i class="m-explosive"></i>EXPLOSIVE<b data-pts="explosive"></b><em>chain blast</em></li>
+      <li><i class="m-ice"></i>ICE<b data-pts="ice"></b><em>slows your gun</em></li>
+      <li><i class="m-armored"></i>ARMORED<b data-pts="armored"></b><em>hit the weak spot</em></li>
     </ul>
-    <p class="warn">Three saucers are hunting you. Every 2000 points, one shows up. Hit the glowing core for extra damage.</p>
-    <p class="sub">Rare <span class="lt">loot crates</span> fly in between bosses. Shoot one to grab a mega charge, a repair screw or an AI drone.</p>
+    <ul class="tips">
+      <li><b>BOSSES</b>every 2000 points. Hit the glowing core.</li>
+      <li><b>COMBO</b>hit in a row for up to ×4. Two misses or a hit resets it.</li>
+      <li><b>LOOT</b>rare crates: mega charge, repair screw, AI drone.</li>
+      <li><b>HEAT</b>your first laser overheats if you hold the trigger.</li>
+    </ul>
     <button type="button" class="go" id="start">LAUNCH</button>
-    <p class="keys"><span>HOLD MOUSE</span> FIRE · <span>E / RIGHT CLICK</span> CHARGE · <span>Q</span> REPAIR · <span>P</span> PAUSE · <span>M</span> SOUND</p>
+    <p class="keys"><span>HOLD MOUSE</span> FIRE · <span>E / RIGHT CLICK</span> CHARGE · <span>Q</span> REPAIR · <span>P</span> PAUSE · <span>M</span> SOUND · <span>N</span> MUSIC</p>
   </section>
 
   <section class="screen" id="paused" hidden>
@@ -79,6 +92,8 @@
     <h2 id="over-title">GAME OVER</h2>
     <div class="final"><small>SCORE</small><b id="over-score">0</b><span id="over-best"></span></div>
     <p class="sub" id="over-sub"></p>
+    <div class="stats" id="stats"></div>
+    <ol class="top" id="top"></ol>
     <button type="button" class="go" id="again">FLY AGAIN</button>
     <button type="button" class="go ghost" id="endless" hidden>KEEP GOING (ENDLESS)</button>
     <a class="go ghost" href="../index.html">BACK TO TOKARCADE</a>
